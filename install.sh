@@ -81,7 +81,29 @@ if [ -d "$HOME/.config/omarchy" ] && command -v omarchy >/dev/null; then
   replace_dir "$pkg/omarchy-plugin" "$plugin_dir" "$state/omarchy-plugin.prev"
 fi
 
+runtime_file=$HOME/.t3/userdata/server-runtime.json
+server_running() {
+  python3 - "$runtime_file" <<'EOF'
+import json, os, sys
+try:
+    os.kill(int(json.load(open(sys.argv[1]))["pid"]), 0)
+except (OSError, ValueError, KeyError, TypeError):
+    sys.exit(1)
+EOF
+}
+
+# Opens the desktop app when there is one, otherwise the running server's web UI.
+cat >"$root/bin/t3-open" <<EOF
+#!/bin/sh
+app="$HOME/.local/share/t3code/T3-Code.AppImage"
+if [ -x "\$app" ]; then exec "\$app" "\$@"; fi
+origin=\$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["origin"])' "$runtime_file") || exit 1
+exec xdg-open "\$origin/\${1#t3code://threads/}"
+EOF
+chmod 755 "$root/bin/t3-open"
+
 if [ ! -f "$config" ]; then
+  server_running || die "start T3 Code as a server first: 't3 service install' keeps it running in the background ('t3 serve' runs it in a terminal; the desktop app works too), then rerun this installer"
   session=$state/session.json
   if [ ! -s "$session" ]; then
     command -v t3 >/dev/null || die "the t3 CLI is needed to authorize the companion on this machine's T3 server"
@@ -103,7 +125,7 @@ value = {
     "variant": "rs-fused-fltkrust",
     "root": root,
     "binaries": {"fltkrust": f"{root}/bin/t3-companion-panel"},
-    "appExecutable": str(app),
+    "appExecutable": str(app) if app.exists() else f"{root}/bin/t3-open",
     "managerRuntimeFile": f"{state}/runtime.json",
     "preferencesFile": f"{state}/preferences.json",
     "servers": [{

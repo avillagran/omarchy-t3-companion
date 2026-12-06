@@ -9,7 +9,15 @@ A small native companion for [T3 Code](https://github.com/pingdotgg/t3code) on L
 
 ## Install
 
-You need T3 Code on the same machine, with the `t3` CLI on your `PATH`. Pick the T3 desktop builds the companion should keep you on.
+Start T3 Code as a server first. The companion connects to it and authorizes itself with the `t3` CLI:
+
+```sh
+t3 service install
+```
+
+That keeps the server running in the background. `t3 serve` runs it in a terminal instead, and a running T3 desktop app counts too. Without the desktop app, **Open T3** opens the server's web UI in your browser.
+
+Then install the companion. Pick the T3 desktop builds it should keep you on; they only apply when T3 runs from its AppImage.
 
 Patched nightlies from [avillagran/t3code](https://github.com/avillagran/t3code) (default):
 
