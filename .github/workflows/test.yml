@@ -1,0 +1,40 @@
+name: Test
+on:
+  push:
+    branches: [main]
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      CARGO_TARGET_DIR: ${{ github.workspace }}/target
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: companion
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: avillagran/lib-fltk-omarchy-rust
+          ref: 3b0c8683b46ba1d036f4d1a55f268b7ffdda1ba3
+          path: lib-fltk-omarchy
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            companion/native/panel -> ../../../target
+            companion/native/manager -> ../../../target
+      - name: Native dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y cmake ninja-build libx11-dev libxext-dev libxft-dev libxinerama-dev libxcursor-dev libxrender-dev libxfixes-dev libpango1.0-dev libcairo2-dev libgl1-mesa-dev libglu1-mesa-dev libwayland-dev wayland-protocols libxkbcommon-dev libdbus-1-dev libegl-dev
+      - name: Test
+        working-directory: companion
+        run: |
+          cargo test --locked --manifest-path native/panel/Cargo.toml
+          cargo test --locked --manifest-path native/manager/Cargo.toml
+          bash -n install.sh

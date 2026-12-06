@@ -1,0 +1,55 @@
+#!/usr/bin/python3
+import json
+from pathlib import Path
+import subprocess
+import sys
+import time
+import urllib.parse
+import urllib.request
+from companion_anchor import read_anchor, position_popup
+import companion_dock
+
+ANCHORED = ("open", "toggle", "app", "panel")
+command = sys.argv[1] if len(sys.argv) in (2, 3) else ""
+if command not in ["start", "open", "close", "toggle", "app", "panel", "panel-release", "refresh",
+                   "update-check", "update-restart", "update-rollback", "update-retry"]:
+    raise SystemExit("Unknown companion action")
+anchor = read_anchor(sys.argv[2]) if len(sys.argv) == 3 and command in ANCHORED else None
+subprocess.run(["systemctl", "--user", "start", "t3-companion-live.service"], check=True)
+if command == "start":
+    raise SystemExit(0)
+
+
+def call(kind):
+    path = Path.home() / ".local/state/t3-companion-live/runtime.json"
+    for attempt in range(60):
+        try:
+            runtime = json.loads(path.read_text())
+            origin = runtime["origin"]
+            parsed = urllib.parse.urlsplit(origin)
+            if parsed.scheme != "http" or parsed.hostname != "127.0.0.1" or not parsed.port or parsed.path or parsed.query or parsed.fragment or parsed.username:
+                raise SystemExit("Invalid companion runtime origin")
+            route = "/rpc" if kind == "app" else "/control"
+            request = urllib.request.Request(origin + route, json.dumps({"type": kind}).encode(), {"Content-Type": "application/json"})
+            with urllib.request.urlopen(request, timeout=30) as response:
+                if response.status == 200:
+                    return json.load(response)
+        except (OSError, ValueError, KeyError):
+            time.sleep(0.25)
+    raise SystemExit("T3 Companion is unavailable")
+
+
+def launch():
+    call("app")
+
+
+if command == "panel-release":
+    companion_dock.release()
+elif command == "panel" or (command == "app" and companion_dock.panel_mode()):
+    companion_dock.toggle(anchor, launch)
+elif command == "app" and companion_dock.focus():
+    pass
+else:
+    result = call(command)
+    if command in ("open", "toggle") and anchor:
+        position_popup(anchor, result.get("popupPid"))

@@ -1,0 +1,26 @@
+{
+  "schemaVersion": 1,
+  "id": "io.github.avillagran.omarchy-t3-companion",
+  "name": "T3 Companion",
+  "version": "0.1.0",
+  "author": "Andr\u00e9s Villagr\u00e1n",
+  "license": "MIT",
+  "description": "The Omarchy bar entry for the native T3 companion.",
+  "kinds": [
+    "bar-widget"
+  ],
+  "entryPoints": {
+    "barWidget": "BarWidget.qml"
+  },
+  "barWidget": {
+    "displayName": "T3 Companion",
+    "description": "Open T3 from the logo or the native thread viewer from the badges.",
+    "category": "AI",
+    "aliases": [
+      "t3-native",
+      "t3-companion"
+    ],
+    "allowMultiple": false,
+    "defaultSection": "left"
+  }
+}

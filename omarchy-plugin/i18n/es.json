@@ -1,0 +1,41 @@
+{
+  "title": "T3 Code",
+  "offline": "T3 Companion no está disponible. Haz clic para iniciarlo.",
+  "partial": "Algunos contadores no están disponibles",
+  "show": "Abrir visor nativo",
+  "hide": "Cerrar visor nativo",
+  "app": "Abrir T3 Code",
+  "panel.enter": "Abrir T3 como panel",
+  "panel.show": "Mostrar panel de T3",
+  "panel.hide": "Ocultar panel de T3",
+  "panel.release": "Usar T3 como ventana normal",
+  "refresh": "Actualizar contadores",
+  "count.working": {
+    "one": "%1 trabajando",
+    "other": "%1 trabajando"
+  },
+  "count.waiting": {
+    "one": "%1 esperando",
+    "other": "%1 esperando"
+  },
+  "count.done": {
+    "one": "%1 terminado",
+    "other": "%1 terminados"
+  },
+  "count.failed": {
+    "one": "%1 fallido",
+    "other": "%1 fallidos"
+  },
+  "update.version": "Versión %1 · %2/%3 parches",
+  "update.problems": "Fuera de la build: %1",
+  "update.pending": "Actualización lista, se aplica al reiniciar T3",
+  "update.busy.checking": "Buscando o descargando actualización…",
+  "update.busy.restarting": "Reiniciando T3…",
+  "update.busy.rollingBack": "Volviendo a la versión anterior…",
+  "update.busy.retrying": "Pidiendo una nueva build…",
+  "update.error": "Error de actualización: %1",
+  "update.restart": "Reiniciar T3 para actualizar",
+  "update.check": "Buscar actualización",
+  "update.retry": "Reintentar build con parches",
+  "update.rollback": "Volver a la versión anterior"
+}

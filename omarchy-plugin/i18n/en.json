@@ -1,0 +1,41 @@
+{
+  "title": "T3 Code",
+  "offline": "T3 Companion is unavailable. Click to start it.",
+  "partial": "Some counts are unavailable",
+  "show": "Open native viewer",
+  "hide": "Close native viewer",
+  "app": "Open T3 Code",
+  "panel.enter": "Open T3 as a panel",
+  "panel.show": "Show T3 panel",
+  "panel.hide": "Hide T3 panel",
+  "panel.release": "Use T3 as a normal window",
+  "refresh": "Refresh counts",
+  "count.working": {
+    "one": "%1 working",
+    "other": "%1 working"
+  },
+  "count.waiting": {
+    "one": "%1 waiting for you",
+    "other": "%1 waiting for you"
+  },
+  "count.done": {
+    "one": "%1 done",
+    "other": "%1 done"
+  },
+  "count.failed": {
+    "one": "%1 failed",
+    "other": "%1 failed"
+  },
+  "update.version": "Version %1 · %2/%3 patches",
+  "update.problems": "Left out of the build: %1",
+  "update.pending": "Update ready, applies when T3 restarts",
+  "update.busy.checking": "Checking for or downloading an update…",
+  "update.busy.restarting": "Restarting T3…",
+  "update.busy.rollingBack": "Going back to the previous version…",
+  "update.busy.retrying": "Requesting a new build…",
+  "update.error": "Update error: %1",
+  "update.restart": "Restart T3 to update",
+  "update.check": "Check for updates",
+  "update.retry": "Retry the patched build",
+  "update.rollback": "Go back to the previous version"
+}

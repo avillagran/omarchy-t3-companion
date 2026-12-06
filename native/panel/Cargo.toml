@@ -1,0 +1,13 @@
+[package]
+name = "t3-companion-panel"
+version = "0.1.0"
+edition = "2021"
+[dependencies]
+fltk = { version = "=1.5.23", features = ["no-images"] }
+lib-fltk-omarchy = { path = "../../../lib-fltk-omarchy", default-features = false, features = ["images"] }
+serde_json = "1"
+unicode-normalization = "0.1"
+base64 = "0.22"
+[profile.release]
+debug = 0
+strip = true

@@ -1,0 +1,70 @@
+# T3 Companion
+
+A small native companion for [T3 Code](https://github.com/pingdotgg/t3code) on Linux. It lists your recent threads, lets you read the latest messages and send a quick reply, and opens the full T3 app when you need it. On [Omarchy](https://omarchy.org) it sits in the bar; on other desktops it uses the system tray.
+
+<p>
+  <img src="docs/threads.png" width="380" alt="Recent threads with their project, status and provider">
+  <img src="docs/reply.png" width="380" alt="A thread's latest messages with a reply being written">
+</p>
+
+## Install
+
+You need T3 Code on the same machine, with the `t3` CLI on your `PATH`. Pick the T3 desktop builds the companion should keep you on.
+
+Patched nightlies from [avillagran/t3code](https://github.com/avillagran/t3code) (default):
+
+```sh
+curl -fsSL https://github.com/avillagran/omarchy-t3-companion/releases/latest/download/install.sh | bash
+```
+
+Official T3 Code Nightly:
+
+```sh
+curl -fsSL https://github.com/avillagran/omarchy-t3-companion/releases/latest/download/install.sh | T3_COMPANION_UPDATES=nightly bash
+```
+
+Run the same command again to update the companion. It downloads the latest release for your CPU (x86_64 or aarch64), checks its SHA-256, installs it under `~/.local/share/t3-companion-live`, and restarts the companion. To install a specific release, set `T3_COMPANION_TAG=v0.1.1`.
+
+On the first install it authorizes the companion on this machine's T3 server with `t3 auth session issue`. That session can read threads and send replies, and it lasts a year. Your configuration in `~/.local/state/t3-companion-live/config.json` is kept on updates. To follow other T3 servers too, see [docs/configuration.md](docs/configuration.md).
+
+## T3 updates
+
+When T3 runs from `~/.local/share/t3code/T3-Code.AppImage`, the companion keeps that AppImage on the newest build of the channel you chose. It checks every 30 minutes, verifies the download, and restarts T3 for you between 03:00 and 07:00 when no thread is working, or right away from the notification. The previous build is kept, so you can roll back from the bar menu.
+
+To change channels later, run the installer again with `T3_COMPANION_UPDATES=fork`, `nightly` or `off`. `off` leaves updates to T3 itself.
+
+## Use
+
+On Omarchy the installer adds the widget to the bar. Click the T3 mark to open T3, and click the badges to open the thread viewer. Right-click for more actions. The [plugin README](omarchy-plugin/README.md) covers the rest. Without Omarchy, open **T3 Companion** from your app launcher.
+
+Drafts are kept while the companion runs, and cleared when it restarts. Approvals, questions and attachments stay in the full T3 app.
+
+```sh
+t3-companion-live check                              # test the connection without opening a window
+systemctl --user stop t3-companion-live.service      # stop it
+journalctl --user -u t3-companion-live               # logs
+```
+
+## Uninstall
+
+```sh
+systemctl --user disable --now t3-companion-live.service
+rm -rf ~/.local/share/t3-companion-live ~/.local/state/t3-companion-live \
+  ~/.config/omarchy/plugins/omarchy-t3-companion ~/.local/bin/t3-companion-live \
+  ~/.config/systemd/user/t3-companion-live.service ~/.local/share/applications/t3-companion-live.desktop
+```
+
+## Build
+
+The viewer is built with [lib-fltk-omarchy-rust](https://github.com/avillagran/lib-fltk-omarchy-rust), checked out next to this repository as `lib-fltk-omarchy`.
+
+```sh
+cargo build --release --locked --manifest-path native/panel/Cargo.toml
+cargo build --release --locked --manifest-path native/manager/Cargo.toml
+```
+
+Pushing a `v*` tag runs [the release workflow](.github/workflows/companion-release.yml), which builds both binaries on x86_64 and arm64 Linux and publishes them with the Omarchy plugin and the installer.
+
+## License
+
+[MIT](LICENSE)
