@@ -79,7 +79,7 @@ pub fn run(
         let _ = actions.send(action.into());
     };
 
-    let t = |es: &str, en: &str| if spanish { es } else { en };
+    let t = move |es: &'static str, en: &'static str| if spanish { es } else { en };
     let menu = Menu::new();
     let status = MenuItem::new(t("T3 · Conectando…", "T3 · Connecting…"), false, None);
     let toggle_panel = MenuItem::new(
@@ -152,7 +152,6 @@ pub fn run(
                 let builder = TrayIconBuilder::new()
                     .with_menu(Box::new(menu.clone()))
                     .with_menu_on_left_click(false)
-                    .with_icon_as_template(false)
                     .with_tooltip(tray_state.tooltip(spanish))
                     .with_icon(Icon::from_rgba(rgba, w, h).unwrap());
                 icon = Some(builder.build().unwrap());
@@ -246,7 +245,7 @@ pub fn run(
                         {
                             let (rgba, w, h) = render_icon(&tray_state, wide);
                             if let Ok(new_icon) = Icon::from_rgba(rgba, w, h) {
-                                let _ = tray.set_icon_with_as_template(Some(new_icon), false);
+                                let _ = tray.set_icon(Some(new_icon));
                             }
                         }
                     }
