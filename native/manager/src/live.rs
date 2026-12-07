@@ -15,11 +15,18 @@ struct Server {
 }
 pub struct Backend {
     servers: Vec<Server>,
-    routes: HashMap<String, (usize, String)>,
+    routes: HashMap<String, (usize, Option<String>, String)>,
     pending: HashMap<(String, String), String>,
     bar_counts: bool,
     assets: crate::assets::Assets,
     activity_cache: HashMap<String, (String, Value)>,
+}
+
+fn with_env(mut args: Value, env_id: Option<&str>) -> Value {
+    if let Some(id) = env_id {
+        args["environmentId"] = json!(id);
+    }
+    args
 }
 
 fn decode(raw: &str) -> Result<Value, String> {
@@ -128,13 +135,25 @@ impl Server {
         self.post("notifications/initialized", json!({}), None)?;
         Ok(())
     }
-    fn counts(&mut self) -> Result<Value, String> {
+    fn counts(&mut self, env_id: Option<&str>) -> Result<Value, String> {
         let mut counts = json!({"working":0,"waiting":0,"done":0,"failed":0,"partial":false});
         for (key, state) in [("done", "completed"), ("failed", "failed")] {
-            let page=self.call("t3_thread_list",json!({"allProjects":true,"includeSubagents":false,"settled":false,"snoozed":false,"statuses":[state],"limit":1}))?;
+            let page = self.call(
+                "t3_thread_list",
+                with_env(
+                    json!({"allProjects":true,"includeSubagents":false,"settled":false,"snoozed":false,"statuses":[state],"limit":1}),
+                    env_id,
+                ),
+            )?;
             counts[key] = json!(page["total"].as_u64().ok_or("Missing T3 count")?);
         }
-        let active=self.call("t3_thread_list",json!({"allProjects":true,"includeSubagents":false,"settled":false,"snoozed":false,"statuses":["preparing","queued","starting","running","waiting"],"limit":100}))?;
+        let active = self.call(
+            "t3_thread_list",
+            with_env(
+                json!({"allProjects":true,"includeSubagents":false,"settled":false,"snoozed":false,"statuses":["preparing","queued","starting","running","waiting"],"limit":100}),
+                env_id,
+            ),
+        )?;
         let rows = active["threads"]
             .as_array()
             .ok_or("Missing active threads")?;
@@ -144,7 +163,10 @@ impl Server {
         for row in rows.iter().take(32) {
             match self.call(
                 "t3_thread_read",
-                json!({"threadId":row["threadId"],"limit":1,"runLimit":1,"maxCharsPerItem":1}),
+                with_env(
+                    json!({"threadId":row["threadId"],"limit":1,"runLimit":1,"maxCharsPerItem":1}),
+                    env_id,
+                ),
             ) {
                 Ok(detail) => {
                     let key = if detail["thread"]["pendingRequestCount"]
@@ -213,129 +235,187 @@ impl Backend {
         let mut online = 0;
         let mut counts = json!({"working":0,"waiting":0,"done":0,"failed":0,"partial":false});
         for (index, server) in self.servers.iter_mut().enumerate() {
-            let label = server.config["label"].as_str().unwrap_or("T3").to_owned();
-            let page = match server.call(
-                "t3_thread_list",
-                json!({"allProjects":true,"includeSubagents":false,"snoozed":false,"limit":50}),
-            ) {
-                Ok(v) => {
-                    online += 1;
-                    v
-                }
-                Err(e) => {
-                    failures.push(format!("{label}: {e}"));
-                    continue;
-                }
-            };
-            if self.bar_counts {
-                match server.counts() {
-                    Ok(value) => {
-                        for key in ["working", "waiting", "done", "failed"] {
-                            counts[key] = json!(
-                                counts[key].as_u64().unwrap_or(0)
-                                    + value[key].as_u64().unwrap_or(0)
-                            );
-                        }
-                        if value["partial"] == true {
-                            counts["partial"] = json!(true);
+            let base_label = server.config["label"].as_str().unwrap_or("T3").to_owned();
+            let mut targets: Vec<(Option<String>, String)> = vec![(None, base_label.clone())];
+            if let Ok(links_resp) = server.call("t3_environment_links", json!({})) {
+                for link in links_resp["links"].as_array().into_iter().flatten() {
+                    if link["status"].as_str() == Some("reachable") {
+                        if let Some(env_id) = link["environmentId"].as_str() {
+                            let link_label = link["label"]
+                                .as_str()
+                                .filter(|s| !s.is_empty())
+                                .unwrap_or(env_id)
+                                .to_owned();
+                            targets.push((Some(env_id.to_owned()), link_label));
                         }
                     }
-                    Err(_) => counts["partial"] = json!(true),
                 }
             }
-            let read_states = (|| -> Option<HashMap<String, bool>> {
-                let path = server.config["clientTokenFile"]
-                    .as_str()
-                    .or_else(|| server.config["assetTokenFile"].as_str())?;
-                let auth: Value = serde_json::from_slice(&fs::read(path).ok()?).ok()?;
-                let ids = page["threads"]
-                    .as_array()?
-                    .iter()
-                    .filter_map(|row| row["threadId"].as_str().map(str::to_owned))
-                    .collect();
-                crate::read_state::fetch(&server.origin().ok()?, auth["token"].as_str()?, &ids).ok()
-            })()
-            .unwrap_or_default();
-            let projects = server
-                .call("t3_project_list", json!({"limit":100}))
-                .unwrap_or(Value::Null);
-            let mut names: HashMap<_, _> = projects["projects"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .filter_map(|p| Some((p["id"].as_str()?.to_owned(), p.clone())))
-                .collect();
-            let mut metadata_available = true;
-            for mut row in page["threads"].as_array().into_iter().flatten().cloned() {
-                let Some(id) = row["threadId"].as_str().map(str::to_owned) else {
-                    continue;
+            for (env_id, label) in targets {
+                let env_ref = env_id.as_deref();
+                let page = match server.call(
+                    "t3_thread_list",
+                    with_env(
+                        json!({"allProjects":true,"includeSubagents":false,"snoozed":false,"limit":50}),
+                        env_ref,
+                    ),
+                ) {
+                    Ok(v) => {
+                        online += 1;
+                        v
+                    }
+                    Err(e) => {
+                        failures.push(format!("{label}: {e}"));
+                        continue;
+                    }
                 };
-                row["unread"] = json!(read_states.get(&id).copied().unwrap_or(false));
-                let key = format!("{index}:{id}");
-                self.routes.insert(key.clone(), (index, id.clone()));
-                let revision = row["updatedAt"].as_str().unwrap_or("").to_owned();
-                if metadata_available
-                    && self.activity_cache.get(&key).map(|v| &v.0) != Some(&revision)
-                {
-                    match server.call("t3_thread_read", json!({"threadId":id,"view":"messages","beforePosition":9007199254740991_u64,"limit":1,"runLimit":1,"maxCharsPerItem":1})) {
-                        Ok(detail) => {
-                            let at = detail["items"].as_array().into_iter().flatten()
-                                .filter_map(|item| item["updatedAt"].as_str())
-                                .max_by_key(|at| crate::thread_metadata::timestamp(at).unwrap_or(0))
-                                .map(|at| json!(at)).unwrap_or_else(|| row["updatedAt"].clone());
-                            self.activity_cache.insert(key.clone(), (revision, json!({"at":at,"branch":detail["thread"]["branch"]})));
+                if self.bar_counts {
+                    match server.counts(env_ref) {
+                        Ok(value) => {
+                            for key in ["working", "waiting", "done", "failed"] {
+                                counts[key] = json!(
+                                    counts[key].as_u64().unwrap_or(0)
+                                        + value[key].as_u64().unwrap_or(0)
+                                );
+                            }
+                            if value["partial"] == true {
+                                counts["partial"] = json!(true);
+                            }
                         }
-                        Err(_) => metadata_available = false,
+                        Err(_) => counts["partial"] = json!(true),
                     }
                 }
-                if let Some((_, metadata)) = self.activity_cache.get(&key) {
-                    row["activityAt"] = metadata["at"].clone();
-                    row["branch"] = metadata["branch"].clone();
-                }
-                row["threadId"] = json!(key);
-                let project_id = row["projectId"].as_str().unwrap_or("");
-                if !names.contains_key(project_id) {
-                    if let Ok(project) =
-                        server.call("t3_project_read", json!({"projectId":project_id}))
+                let read_states = if env_ref.is_none() {
+                    (|| -> Option<HashMap<String, bool>> {
+                        let path = server.config["clientTokenFile"]
+                            .as_str()
+                            .or_else(|| server.config["assetTokenFile"].as_str())?;
+                        let auth: Value = serde_json::from_slice(&fs::read(path).ok()?).ok()?;
+                        let ids = page["threads"]
+                            .as_array()?
+                            .iter()
+                            .filter_map(|row| row["threadId"].as_str().map(str::to_owned))
+                            .collect();
+                        crate::read_state::fetch(
+                            &server.origin().ok()?,
+                            auth["token"].as_str()?,
+                            &ids,
+                        )
+                        .ok()
+                    })()
+                    .unwrap_or_default()
+                } else {
+                    HashMap::new()
+                };
+                let projects = server
+                    .call("t3_project_list", with_env(json!({"limit":100}), env_ref))
+                    .unwrap_or(Value::Null);
+                let mut names: HashMap<_, _> = projects["projects"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|p| Some((p["id"].as_str()?.to_owned(), p.clone())))
+                    .collect();
+                let mut metadata_available = true;
+                for mut row in page["threads"].as_array().into_iter().flatten().cloned() {
+                    let Some(id) = row["threadId"].as_str().map(str::to_owned) else {
+                        continue;
+                    };
+                    row["unread"] = json!(read_states.get(&id).copied().unwrap_or(false));
+                    let key = match env_ref {
+                        Some(e) => format!("{index}:{e}:{id}"),
+                        None => format!("{index}:{id}"),
+                    };
+                    self.routes
+                        .insert(key.clone(), (index, env_id.clone(), id.clone()));
+                    let revision = row["updatedAt"].as_str().unwrap_or("").to_owned();
+                    if metadata_available
+                        && self.activity_cache.get(&key).map(|v| &v.0) != Some(&revision)
                     {
-                        names.insert(project_id.to_owned(), project);
+                        match server.call(
+                            "t3_thread_read",
+                            with_env(
+                                json!({"threadId":id,"view":"messages","beforePosition":9007199254740991_u64,"limit":1,"runLimit":1,"maxCharsPerItem":1}),
+                                env_ref,
+                            ),
+                        ) {
+                            Ok(detail) => {
+                                let at = detail["items"]
+                                    .as_array()
+                                    .into_iter()
+                                    .flatten()
+                                    .filter_map(|item| item["updatedAt"].as_str())
+                                    .max_by_key(|at| {
+                                        crate::thread_metadata::timestamp(at).unwrap_or(0)
+                                    })
+                                    .map(|at| json!(at))
+                                    .unwrap_or_else(|| row["updatedAt"].clone());
+                                self.activity_cache.insert(
+                                    key.clone(),
+                                    (
+                                        revision,
+                                        json!({"at":at,"branch":detail["thread"]["branch"]}),
+                                    ),
+                                );
+                            }
+                            Err(_) => metadata_available = false,
+                        }
                     }
-                }
-                let project = names
-                    .get(row["projectId"].as_str().unwrap_or(""))
-                    .cloned()
-                    .unwrap_or_else(|| json!({"title":label}));
-                crate::thread_metadata::decorate(&mut row, &project, &label);
-                if let (Ok(origin), Some(token_file)) =
-                    (server.origin(), server.config["assetTokenFile"].as_str())
-                {
-                    if let Ok(bytes) = fs::read(token_file) {
-                        if let Ok(auth) = serde_json::from_slice::<Value>(&bytes) {
-                            if let Some(token) = auth["token"].as_str() {
-                                if let Some(image) = self.assets.favicon(&origin, token, &project) {
-                                    let mut revision =
-                                        std::collections::hash_map::DefaultHasher::new();
-                                    image.hash(&mut revision);
-                                    row["projectImageRevision"] = json!(revision.finish());
-                                    row["projectImage"] = json!(image);
+                    if let Some((_, metadata)) = self.activity_cache.get(&key) {
+                        row["activityAt"] = metadata["at"].clone();
+                        row["branch"] = metadata["branch"].clone();
+                    }
+                    row["threadId"] = json!(key);
+                    let project_id = row["projectId"].as_str().unwrap_or("");
+                    if !names.contains_key(project_id) {
+                        if let Ok(project) = server.call(
+                            "t3_project_read",
+                            with_env(json!({"projectId":project_id}), env_ref),
+                        ) {
+                            names.insert(project_id.to_owned(), project);
+                        }
+                    }
+                    let project = names
+                        .get(row["projectId"].as_str().unwrap_or(""))
+                        .cloned()
+                        .unwrap_or_else(|| json!({"title":label}));
+                    crate::thread_metadata::decorate(&mut row, &project, &label);
+                    if env_ref.is_none() {
+                        if let (Ok(origin), Some(token_file)) =
+                            (server.origin(), server.config["assetTokenFile"].as_str())
+                        {
+                            if let Ok(bytes) = fs::read(token_file) {
+                                if let Ok(auth) = serde_json::from_slice::<Value>(&bytes) {
+                                    if let Some(token) = auth["token"].as_str() {
+                                        if let Some(image) =
+                                            self.assets.favicon(&origin, token, &project)
+                                        {
+                                            let mut revision =
+                                                std::collections::hash_map::DefaultHasher::new();
+                                            image.hash(&mut revision);
+                                            row["projectImageRevision"] = json!(revision.finish());
+                                            row["projectImage"] = json!(image);
+                                        }
+                                    }
                                 }
                             }
                         }
                     }
+                    row["inProgress"] = json!(matches!(
+                        row["status"].as_str(),
+                        Some("running" | "starting" | "preparing" | "queued")
+                    ));
+                    row["providers"] =
+                        json!([row["providerInstanceId"].as_str().unwrap_or("codex")]);
+                    row["ageLabel"] = json!(crate::thread_metadata::relative_age(
+                        crate::thread_metadata::activity(&row),
+                        SystemTime::now()
+                            .duration_since(UNIX_EPOCH)
+                            .unwrap_or_default()
+                            .as_secs() as i64
+                    ));
+                    threads.push(row);
                 }
-                row["inProgress"] = json!(matches!(
-                    row["status"].as_str(),
-                    Some("running" | "starting" | "preparing" | "queued")
-                ));
-                row["providers"] = json!([row["providerInstanceId"].as_str().unwrap_or("codex")]);
-                row["ageLabel"] = json!(crate::thread_metadata::relative_age(
-                    crate::thread_metadata::activity(&row),
-                    SystemTime::now()
-                        .duration_since(UNIX_EPOCH)
-                        .unwrap_or_default()
-                        .as_secs() as i64
-                ));
-                threads.push(row);
             }
         }
         if online == 0 {
@@ -355,20 +435,27 @@ impl Backend {
             json!({"type":"snapshot","threads":threads,"counts":counts,"summary":format!("T3 · {working} trabajando · {online} servidores"),"live":true,"notice":if failures.is_empty(){"Conectado a T3".into()}else{failures.join("; ")}}),
         )
     }
-    fn route(&self, key: &str) -> Result<(usize, String), String> {
+    fn route(&self, key: &str) -> Result<(usize, Option<String>, String), String> {
         self.routes
             .get(key)
             .cloned()
             .ok_or_else(|| "Thread is no longer in the recent list; reopen it in T3".into())
     }
     pub fn preview(&mut self, key: &str) -> Result<Value, String> {
-        let (index, id) = self.route(key)?;
-        let args = json!({"threadId":id,"view":"messages","limit":1,"maxCharsPerItem":1});
+        let (index, env_id, id) = self.route(key)?;
+        let env_ref = env_id.as_deref();
+        let args = with_env(
+            json!({"threadId":id,"view":"messages","limit":1,"maxCharsPerItem":1}),
+            env_ref,
+        );
         let tail = self.servers[index].call("t3_thread_read", args)?;
         let count = tail["thread"]["itemCount"].as_u64().unwrap_or(0);
         // One page covers the eight messages shown; full-length text (the server's maximum)
         // keeps long replies from being cut mid-word.
-        let mut args = json!({"threadId":id,"view":"messages","limit":40,"maxCharsPerItem":20000});
+        let mut args = with_env(
+            json!({"threadId":id,"view":"messages","limit":40,"maxCharsPerItem":20000}),
+            env_ref,
+        );
         if count > 40 {
             args["afterPosition"] = json!(count - 41);
         }
@@ -395,7 +482,7 @@ impl Backend {
         if text.trim().is_empty() || text.len() > 128000 {
             return Err("Invalid reply".into());
         }
-        let (index, id) = self.route(key)?;
+        let (index, env_id, id) = self.route(key)?;
         if self.servers[index].config["canSend"] != true {
             return Err("Read-only connection: use Open thread to reply in T3".into());
         }
@@ -414,10 +501,14 @@ impl Backend {
             })
             .clone();
         let server = &mut self.servers[index];
-        let delivery = if let Some(path) = server.config["clientTokenFile"]
-            .as_str()
-            .or_else(|| server.config["assetTokenFile"].as_str())
+        let delivery = if env_id.is_none()
+            && (server.config["clientTokenFile"].is_string()
+                || server.config["assetTokenFile"].is_string())
         {
+            let path = server.config["clientTokenFile"]
+                .as_str()
+                .or_else(|| server.config["assetTokenFile"].as_str())
+                .unwrap();
             let auth: Value = serde_json::from_slice(
                 &fs::read(path).map_err(|_| "Cannot read client credential")?,
             )
@@ -432,7 +523,10 @@ impl Backend {
         } else {
             let sent = server.call(
                 "t3_thread_send",
-                json!({"threadId":id,"message":text,"mode":"queue","clientRequestId":request}),
+                with_env(
+                    json!({"threadId":id,"message":text,"mode":"queue","clientRequestId":request}),
+                    env_id.as_deref(),
+                ),
             )?;
             sent["delivery"]
                 .as_str()
@@ -450,18 +544,24 @@ impl Backend {
                 .ok_or("Missing T3 application path")?,
         );
         if let Some(key) = key {
-            let (index, id) = self.route(key)?;
+            let (index, env_id, id) = self.route(key)?;
             let page = self.servers[index].call(
                 "t3_thread_read",
-                json!({"threadId":id,"limit":1,"maxCharsPerItem":1}),
+                with_env(
+                    json!({"threadId":id,"limit":1,"maxCharsPerItem":1}),
+                    env_id.as_deref(),
+                ),
             )?;
-            let link = page["thread"]["link"]
+            let raw_link = page["thread"]["link"]
                 .as_str()
                 .ok_or("Missing T3 thread link")?;
-            let tail = link
-                .strip_prefix("t3-thread://v2/")
-                .or_else(|| link.split_once("/threads/").map(|(_, tail)| tail))
+            let link = raw_link
+                .split_once("](t3-thread://v2/")
+                .map(|(_, rest)| rest.trim_end_matches(')'))
+                .or_else(|| raw_link.strip_prefix("t3-thread://v2/"))
+                .or_else(|| raw_link.split_once("/threads/").map(|(_, tail)| tail))
                 .ok_or("Unsupported T3 thread link")?;
+            let tail = link;
             let parts = tail.split('/').collect::<Vec<_>>();
             if parts.len() != 2
                 || parts.iter().any(|part| {
@@ -537,7 +637,7 @@ mod tests {
                 session: None,
                 next_id: 0,
             }],
-            routes: HashMap::from([("0:t".into(), (0, "fixture-thread".into()))]),
+            routes: HashMap::from([("0:t".into(), (0, None, "fixture-thread".into()))]),
             pending: HashMap::new(),
             bar_counts: false,
             assets: crate::assets::Assets::default(),
@@ -681,7 +781,7 @@ mod tests {
                 session: Some("fixture-session".into()),
                 next_id: 0,
             }],
-            routes: HashMap::from([("0:t".into(), (0, "t".into()))]),
+            routes: HashMap::from([("0:t".into(), (0, None, "t".into()))]),
             pending: HashMap::new(),
             bar_counts: false,
             assets: crate::assets::Assets::default(),

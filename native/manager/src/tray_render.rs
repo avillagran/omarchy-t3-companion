@@ -236,9 +236,9 @@ pub fn render_icon(state: &TrayState, wide: bool) -> (Vec<u8>, u32, u32) {
             total_w,
             H,
             x,
-            4,
+            2,
             stack_w,
-            17,
+            19,
             [96, 165, 250, 255],
             &work_str,
         );
@@ -250,7 +250,7 @@ pub fn render_icon(state: &TrayState, wide: bool) -> (Vec<u8>, u32, u32) {
             x,
             23,
             stack_w,
-            17,
+            19,
             [74, 222, 128, 255],
             &done_str,
         );
@@ -262,9 +262,9 @@ pub fn render_icon(state: &TrayState, wide: bool) -> (Vec<u8>, u32, u32) {
                 total_w,
                 H,
                 x,
-                13,
+                12,
                 wait_w,
-                18,
+                20,
                 [250, 204, 21, 255],
                 &wait_str,
             );
@@ -277,9 +277,9 @@ pub fn render_icon(state: &TrayState, wide: bool) -> (Vec<u8>, u32, u32) {
                 total_w,
                 H,
                 x,
-                13,
+                12,
                 fail_w,
-                18,
+                20,
                 [248, 113, 113, 255],
                 &fail_str,
             );
@@ -291,7 +291,7 @@ pub fn render_icon(state: &TrayState, wide: bool) -> (Vec<u8>, u32, u32) {
 
 fn pill_width(text: &str) -> u32 {
     let chars = text.chars().count() as u32;
-    (chars * 6 + (chars.saturating_sub(1)) * 2 + 10).max(24)
+    (chars * 10 + (chars.saturating_sub(1)) * 2 + 12).max(28)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -308,10 +308,10 @@ fn draw_pill(
 ) {
     fill_round_rect(buf, bw, bh, x, y, w, h, 5, bg);
     let chars = text.chars().count() as u32;
-    let tw = chars * 5 + chars.saturating_sub(1) * 2;
+    let tw = chars * 10 + chars.saturating_sub(1) * 2;
     let tx = x + w.saturating_sub(tw) / 2;
-    let ty = y + h.saturating_sub(7) / 2;
-    draw_text(buf, bw, bh, text, tx, ty, 1, 2, [17, 18, 23, 255]);
+    let ty = y + h.saturating_sub(14) / 2;
+    draw_text(buf, bw, bh, text, tx, ty, 2, 2, [17, 18, 23, 255]);
 }
 
 fn put_px(buf: &mut [u8], bw: u32, bh: u32, x: u32, y: u32, color: [u8; 4]) {
