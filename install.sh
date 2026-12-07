@@ -171,11 +171,14 @@ EOF
 if [ "$platform" = macos ]; then
   cat >"$root/bin/t3-open" <<EOF
 #!/bin/sh
-for app in \
-  "/Applications/T3 Code Nightly.app" \
-  "/Applications/T3 Code.app" \
-  "$HOME/Applications/T3 Code Nightly.app" \
-  "$HOME/Applications/T3 Code.app"; do
+if [ -n "\${1:-}" ]; then
+  open -b com.t3tools.t3code "\$@" 2>/dev/null && exit 0
+  open -b com.t3tools.t3code.nightly "\$@" 2>/dev/null && exit 0
+else
+  open -b com.t3tools.t3code 2>/dev/null && exit 0
+  open -b com.t3tools.t3code.nightly 2>/dev/null && exit 0
+fi
+for app in "/Applications"/T3\\ Code*.app "$HOME/Applications"/T3\\ Code*.app; do
   if [ -d "\$app" ]; then
     if [ -n "\${1:-}" ]; then exec open -a "\$app" "\$@"; fi
     exec open -a "\$app"
