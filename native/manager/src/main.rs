@@ -7,6 +7,7 @@ mod read_state;
 #[path = "../../thread_metadata.rs"]
 mod thread_metadata;
 mod tray;
+mod tray_render;
 mod updates;
 use serde_json::{json, Value};
 use std::{
@@ -40,8 +41,21 @@ struct State {
     connected: bool,
     update: Value,
     updates: Option<mpsc::Sender<String>>,
+    anchor: Option<(i32, i32, i32, i32)>,
 }
 impl State {
+    fn sync_tray(&mut self) {
+        let payload = json!({
+            "type": "summary",
+            "summary": self.snapshot["summary"],
+            "defaultAction": self.action,
+            "connected": self.connected,
+            "panelOpen": self.popup.is_some(),
+            "counts": self.snapshot["counts"],
+            "update": self.update,
+        });
+        self.tray(payload);
+    }
     fn publish(&mut self, connected: bool) {
         self.connected = connected;
         if let Err(error) = presentation::publish(
@@ -53,6 +67,7 @@ impl State {
         ) {
             eprintln!("Cannot publish bar status: {error}");
         }
+        self.sync_tray();
     }
     fn republish(&mut self) {
         let connected = self.connected;
@@ -103,7 +118,6 @@ impl State {
         self.broadcast(json!({"type":"snapshot"}));
         let snap = self.snapshot.clone();
         self.write_popup(snap);
-        self.tray(json!({"type":"summary","summary":self.snapshot["summary"],"defaultAction":self.action}));
         if self.live.is_some() {
             if let Some(id) = self.last_ui["expanded"].as_str().map(str::to_owned) {
                 if let Ok(mut preview) = self.backend(json!({"type":"preview","threadId":id})) {
@@ -281,6 +295,9 @@ fn show(shared: &Arc<Mutex<State>>) -> Result<(), String> {
             c
         }
     };
+    if let Some((x, y, w, h)) = s.anchor {
+        cmd.env("T3_COMPANION_ANCHOR", format!("{x},{y},{w},{h}"));
+    }
     let mut p = cmd
         .env("BENCH_PANEL_URL", format!("{}/panel", s.origin))
         .stdin(Stdio::piped())
@@ -360,7 +377,7 @@ fn main() {
     )
     .expect("Invalid configuration");
     let omarchy = presentation::omarchy(&config);
-    if omarchy {
+    if omarchy || cfg!(target_os = "macos") {
         config["barCounts"] = json!(true);
     }
     if check {
@@ -416,6 +433,7 @@ fn main() {
         connected: false,
         update: Value::Null,
         updates: None,
+        anchor: None,
     }));
     {
         let mut s = shared.lock().unwrap();
@@ -481,6 +499,13 @@ fn main() {
         for action in events {
             if action == "panel" {
                 let _ = show(&action_state);
+            } else if action == "toggle" {
+                let opened = action_state.lock().unwrap().popup.is_some();
+                if opened {
+                    action_state.lock().unwrap().close();
+                } else {
+                    let _ = show(&action_state);
+                }
             } else {
                 let mut s = action_state.lock().unwrap();
                 match action.as_str() {
@@ -493,9 +518,29 @@ fn main() {
                     "app" => {
                         let _ = s.rpc(json!({"type":"app"}));
                     }
+                    "refresh" => {
+                        if let Err(error) = s.refresh() {
+                            s.publish(false);
+                            s.write_popup(json!({"type":"connection-error","message":error}));
+                        }
+                    }
                     "quit" => {
                         s.stop();
                         std::process::exit(0)
+                    }
+                    a if a.starts_with("anchor:") => {
+                        let parts: Vec<i32> = a[7..]
+                            .split(',')
+                            .filter_map(|n| n.parse::<i32>().ok())
+                            .collect();
+                        if parts.len() == 4 {
+                            s.anchor = Some((parts[0], parts[1], parts[2], parts[3]));
+                        }
+                    }
+                    a if a.starts_with("update-") => {
+                        if let Some(tx) = &s.updates {
+                            let _ = tx.send(a.into());
+                        }
                     }
                     a if a.starts_with("default-") => {
                         let _ = s.rpc(json!({"type":"default","text":&a[8..]}));
@@ -697,6 +742,7 @@ mod tests {
             connected: false,
             update: Value::Null,
             updates: None,
+            anchor: None,
         };
         s.rpc(json!({"type":"draft","threadId":"t","text":"keep me"}))
             .unwrap();

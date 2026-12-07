@@ -75,7 +75,19 @@ fn get(url: &str) -> ureq::Request {
 }
 
 fn alive(pid: u64) -> bool {
-    Path::new(&format!("/proc/{pid}")).exists()
+    #[cfg(target_os = "linux")]
+    {
+        Path::new(&format!("/proc/{pid}")).exists()
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        Command::new("kill")
+            .args(["-0", &pid.to_string()])
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .is_ok_and(|s| s.success())
+    }
 }
 
 fn parent(pid: u64) -> Option<u64> {
@@ -472,14 +484,28 @@ pub fn notifier(commands: mpsc::Sender<String>) -> impl Fn(&str, &str, bool) {
     move |title: &str, body: &str, restart: bool| {
         let (title, body, commands) = (title.to_owned(), body.to_owned(), commands.clone());
         std::thread::spawn(move || {
-            let mut c = Command::new("notify-send");
-            c.args(["--app-name", "T3 Companion"]);
-            if restart {
-                c.arg("--action=restart=Reiniciar T3 ahora");
+            #[cfg(target_os = "macos")]
+            {
+                let _ = (restart, commands);
+                let esc = |s: &str| s.replace('\\', "\\\\").replace('"', "\\\"");
+                let script = format!(
+                    "display notification \"{}\" with title \"{}\"",
+                    esc(&body),
+                    esc(&title)
+                );
+                let _ = Command::new("osascript").args(["-e", &script]).status();
             }
-            if let Ok(out) = c.arg(&title).arg(&body).output() {
-                if String::from_utf8_lossy(&out.stdout).trim() == "restart" {
-                    let _ = commands.send("update-restart".into());
+            #[cfg(not(target_os = "macos"))]
+            {
+                let mut c = Command::new("notify-send");
+                c.args(["--app-name", "T3 Companion"]);
+                if restart {
+                    c.arg("--action=restart=Reiniciar T3 ahora");
+                }
+                if let Ok(out) = c.arg(&title).arg(&body).output() {
+                    if String::from_utf8_lossy(&out.stdout).trim() == "restart" {
+                        let _ = commands.send("update-restart".into());
+                    }
                 }
             }
         });

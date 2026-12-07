@@ -359,6 +359,29 @@ fn main() {
         draft.subscribe(|_| enqueue(json!({"type":"draft-changed"}))),
         open_app.subscribe(|_| enqueue(json!({"type":"default-changed"}))),
     ];
+    if let Ok(raw) = std::env::var("T3_COMPANION_ANCHOR") {
+        let parts: Vec<i32> = raw
+            .split(',')
+            .filter_map(|n| n.trim().parse::<i32>().ok())
+            .collect();
+        if parts.len() == 4 {
+            let (ax, ay, aw, ah) = (parts[0], parts[1], parts[2], parts[3]);
+            let screen = fltk::app::screen_num(ax + aw / 2, ay + ah / 2);
+            let (sx, sy, sw, sh) = fltk::app::screen_work_area(screen);
+            let w = win.w();
+            let h = win.h().min((sh - 16).max(320));
+            if h < win.h() {
+                win.set_size(w, h);
+            }
+            let min_x = sx + 8;
+            let max_x = (sx + sw - w - 8).max(min_x);
+            let x = (ax + aw / 2 - w / 2).clamp(min_x, max_x);
+            let min_y = sy + 6;
+            let max_y = (sy + sh - h - 8).max(min_y);
+            let y = (ay + ah + 6).clamp(min_y, max_y);
+            win.set_pos(x, y);
+        }
+    }
     win.show();
     UI.with(|slot| {
         *slot.borrow_mut() = Some(Ui {

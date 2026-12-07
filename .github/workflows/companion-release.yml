@@ -5,7 +5,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: Release tag to create or update, for example v0.2.0
+        description: Release tag to create or update, for example v0.1.2
         required: true
 permissions:
   contents: read
@@ -17,10 +17,15 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - arch: x86_64
+          - os: linux
+            arch: x86_64
             runner: ubuntu-24.04
-          - arch: aarch64
+          - os: linux
+            arch: aarch64
             runner: ubuntu-24.04-arm
+          - os: macos
+            arch: aarch64
+            runner: macos-latest
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 40
     env:
@@ -39,14 +44,18 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
         with:
-          key: release-${{ matrix.arch }}
+          key: release-${{ matrix.os }}-${{ matrix.arch }}
           workspaces: |
             companion/native/panel -> ../../../target
             companion/native/manager -> ../../../target
-      - name: Native dependencies
+      - name: Native dependencies (Linux)
+        if: matrix.os == 'linux'
         run: |
           sudo apt-get update
           sudo apt-get install -y cmake ninja-build libx11-dev libxext-dev libxft-dev libxinerama-dev libxcursor-dev libxrender-dev libxfixes-dev libpango1.0-dev libcairo2-dev libgl1-mesa-dev libglu1-mesa-dev libwayland-dev wayland-protocols libxkbcommon-dev libdbus-1-dev libegl-dev
+      - name: Native dependencies (macOS)
+        if: matrix.os == 'macos'
+        run: brew install ninja
       - name: Build
         working-directory: companion
         run: |
@@ -54,17 +63,24 @@ jobs:
           cargo build --release --locked --manifest-path native/manager/Cargo.toml
       - name: Package
         run: |
-          name=t3-companion-linux-${{ matrix.arch }}
-          mkdir -p "$name/bin" "$name/omarchy-plugin"
+          name=t3-companion-${{ matrix.os }}-${{ matrix.arch }}
+          mkdir -p "$name/bin"
           install -m 0755 target/release/t3-companion-manager "$name/bin/t3-companion-manager"
           install -m 0755 target/release/t3-companion-panel "$name/bin/t3-companion-panel"
-          (cd companion/omarchy-plugin && git ls-files -z | xargs -0 cp --parents -t "../../$name/omarchy-plugin")
+          if [ "${{ matrix.os }}" = linux ]; then
+            mkdir -p "$name/omarchy-plugin"
+            (cd companion/omarchy-plugin && git ls-files -z | xargs -0 cp --parents -t "../../$name/omarchy-plugin")
+          fi
           tar -czf "$name.tar.gz" "$name"
-          sha256sum "$name.tar.gz" > "$name.tar.gz.sha256"
+          if command -v sha256sum >/dev/null; then
+            sha256sum "$name.tar.gz" > "$name.tar.gz.sha256"
+          else
+            shasum -a 256 "$name.tar.gz" > "$name.tar.gz.sha256"
+          fi
       - uses: actions/upload-artifact@v4
         with:
-          name: t3-companion-linux-${{ matrix.arch }}
-          path: t3-companion-linux-${{ matrix.arch }}.tar.gz*
+          name: t3-companion-${{ matrix.os }}-${{ matrix.arch }}
+          path: t3-companion-${{ matrix.os }}-${{ matrix.arch }}.tar.gz*
   release:
     needs: build
     runs-on: ubuntu-24.04
@@ -85,6 +101,6 @@ jobs:
       - name: Publish
         run: |
           if ! gh release view "$TAG" >/dev/null 2>&1; then
-            gh release create "$TAG" --target "$GITHUB_SHA" --title "T3 Companion $TAG" --notes "Linux x86_64 and aarch64 builds of the T3 Companion manager, native viewer and Omarchy bar plugin."
+            gh release create "$TAG" --target "$GITHUB_SHA" --title "T3 Companion $TAG" --notes "Linux (x86_64, aarch64) and macOS (arm64) builds of the T3 Companion manager, native viewer and Omarchy bar plugin."
           fi
-          gh release upload "$TAG" t3-companion-linux-*.tar.gz* companion/install.sh --clobber
+          gh release upload "$TAG" t3-companion-*.tar.gz* companion/install.sh --clobber

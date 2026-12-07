@@ -5,12 +5,14 @@ pub fn run(
     actions: std::sync::mpsc::Sender<String>,
     commands: std::sync::mpsc::Receiver<serde_json::Value>,
 ) {
+    use crate::tray_render::{render_icon, TrayState};
     use serde_json::{json, Value};
     use std::sync::mpsc;
     use tray_icon::{
         menu::{Menu, MenuEvent, MenuItem},
-        MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent,
+        Icon, MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent,
     };
+    let spanish = std::env::var_os("T3_COMPANION_LIVE").is_some();
     enum Input {
         Menu(MenuEvent),
         Tray(TrayIconEvent),
@@ -41,23 +43,17 @@ pub fn run(
     let quit = MenuItem::new("Salir del gestor", true, None);
     menu.append_items(&[&status, &open, &panel, &app_default, &panel_default, &quit])
         .unwrap();
-    let mut pixels = vec![0u8; 32 * 32 * 4];
-    for y in 4..28 {
-        for x in 4..28 {
-            let p = (y * 32 + x) * 4;
-            pixels[p] = 100;
-            pixels[p + 1] = 150;
-            pixels[p + 2] = 245;
-            pixels[p + 3] = 255;
-        }
-    }
+    let mut tray_state = TrayState {
+        default_action: "panel".into(),
+        ..TrayState::default()
+    };
+    let (pixels, w, h) = render_icon(&tray_state, false);
     let tray = TrayIconBuilder::new()
         .with_menu(Box::new(menu))
-        .with_tooltip("T3 companion benchmark")
-        .with_icon(tray_icon::Icon::from_rgba(pixels, 32, 32).unwrap())
+        .with_tooltip(tray_state.tooltip(spanish))
+        .with_icon(Icon::from_rgba(pixels, w, h).unwrap())
         .build()
         .unwrap();
-    let mut default_action = "panel".to_string();
     let _ = actions.send("@ready".into());
     let emit = |action: &str| {
         let _ = actions.send(action.into());
@@ -68,12 +64,12 @@ pub fn run(
                 if e.id == open.id() {
                     emit("app")
                 } else if e.id == panel.id() {
-                    emit("panel")
+                    emit("toggle")
                 } else if e.id == app_default.id() {
-                    default_action = "app".into();
+                    tray_state.default_action = "app".into();
                     emit("default-app")
                 } else if e.id == panel_default.id() {
-                    default_action = "panel".into();
+                    tray_state.default_action = "panel".into();
                     emit("default-panel")
                 } else if e.id == quit.id() {
                     emit("quit");
@@ -84,18 +80,25 @@ pub fn run(
                 button: MouseButton::Left,
                 button_state: MouseButtonState::Up,
                 ..
-            }) => emit(&default_action),
+            }) => emit(if tray_state.default_action == "app" {
+                "app"
+            } else {
+                "toggle"
+            }),
             Input::Command(v) => {
                 if v["type"] == "quit" {
                     break;
                 }
                 if v["type"] == "summary" {
-                    if let Some(text) = v["summary"].as_str() {
-                        status.set_text(text);
-                        let _ = tray.set_tooltip(Some(text));
-                    }
-                    if let Some(action) = v["defaultAction"].as_str() {
-                        default_action = action.into();
+                    let prev = tray_state.clone();
+                    tray_state.apply(&v);
+                    status.set_text(tray_state.status_line(spanish));
+                    let _ = tray.set_tooltip(Some(tray_state.tooltip(spanish)));
+                    if prev.connected != tray_state.connected || prev.counts != tray_state.counts {
+                        let (rgba, w, h) = render_icon(&tray_state, false);
+                        if let Ok(icon) = Icon::from_rgba(rgba, w, h) {
+                            let _ = tray.set_icon(Some(icon));
+                        }
                     }
                 }
             }

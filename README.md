@@ -1,6 +1,6 @@
 # T3 Companion
 
-A small native companion for [T3 Code](https://github.com/pingdotgg/t3code) on Linux. It lists your recent threads, lets you read the latest messages and send a quick reply, and opens the full T3 app when you need it. On [Omarchy](https://omarchy.org) it sits in the bar; on other desktops it uses the system tray.
+A small native companion for [T3 Code](https://github.com/pingdotgg/t3code) on Linux and macOS. It lists your recent threads, lets you read the latest messages and send a quick reply, and opens the full T3 app when you need it. On [Omarchy](https://omarchy.org) it sits in the bar; on macOS it sits in the menu bar with the same live badges; on other Linux desktops it uses the system tray.
 
 <p>
   <img src="docs/threads.png" width="380" alt="Recent threads with their project, status and provider">
@@ -31,7 +31,7 @@ Official T3 Code Nightly:
 curl -fsSL https://github.com/avillagran/omarchy-t3-companion/releases/latest/download/install.sh | T3_COMPANION_UPDATES=nightly bash
 ```
 
-Run the same command again to update the companion. It downloads the latest release for your CPU (x86_64 or aarch64), checks its SHA-256, installs it under `~/.local/share/t3-companion-live`, and restarts the companion. To install a specific release, set `T3_COMPANION_TAG=v0.1.1`.
+Run the same command again to update the companion. It downloads the latest release for your OS and CPU (Linux x86_64/aarch64, macOS arm64), checks its SHA-256, installs it under `~/.local/share/t3-companion-live`, and restarts the companion (via systemd on Linux or LaunchAgent + `~/Applications/T3 Companion.app` on macOS). To install a specific release, set `T3_COMPANION_TAG=v0.1.2`.
 
 On the first install it authorizes the companion on this machine's T3 server with `t3 auth session issue`. That session can read threads and send replies, and it lasts a year. Your configuration in `~/.local/state/t3-companion-live/config.json` is kept on updates. To follow other T3 servers too, see [docs/configuration.md](docs/configuration.md).
 
@@ -43,23 +43,38 @@ To change channels later, run the installer again with `T3_COMPANION_UPDATES=for
 
 ## Use
 
-On Omarchy the installer adds the widget to the bar. Click the T3 mark to open T3, and click the badges to open the thread viewer. Right-click for more actions. The [plugin README](omarchy-plugin/README.md) covers the rest. Without Omarchy, open **T3 Companion** from your app launcher.
+On Omarchy the installer adds the widget to the bar. Click the T3 mark to open T3, and click the badges to open the thread viewer. Right-click for more actions. The [plugin README](omarchy-plugin/README.md) covers the rest. On macOS it lives in the menu bar with the same live working/done/waiting badges: left-click toggles the thread viewer anchored under the icon, and right-click opens the menu. On other Linux desktops, open **T3 Companion** from your app launcher.
 
 Drafts are kept while the companion runs, and cleared when it restarts. Approvals, questions and attachments stay in the full T3 app.
 
 ```sh
 t3-companion-live check                              # test the connection without opening a window
+# Linux:
 systemctl --user stop t3-companion-live.service      # stop it
 journalctl --user -u t3-companion-live               # logs
+# macOS:
+launchctl bootout gui/$(id -u)/io.github.avillagran.t3-companion   # stop it
+t3-companion-live logs                                             # logs
 ```
 
 ## Uninstall
+
+Linux:
 
 ```sh
 systemctl --user disable --now t3-companion-live.service
 rm -rf ~/.local/share/t3-companion-live ~/.local/state/t3-companion-live \
   ~/.config/omarchy/plugins/omarchy-t3-companion ~/.local/bin/t3-companion-live \
   ~/.config/systemd/user/t3-companion-live.service ~/.local/share/applications/t3-companion-live.desktop
+```
+
+macOS:
+
+```sh
+launchctl bootout gui/$(id -u)/io.github.avillagran.t3-companion 2>/dev/null || true
+rm -rf ~/.local/share/t3-companion-live ~/.local/state/t3-companion-live \
+  ~/Library/LaunchAgents/io.github.avillagran.t3-companion.plist \
+  ~/Applications/"T3 Companion.app" ~/.local/bin/t3-companion-live
 ```
 
 ## Build
@@ -71,7 +86,7 @@ cargo build --release --locked --manifest-path native/panel/Cargo.toml
 cargo build --release --locked --manifest-path native/manager/Cargo.toml
 ```
 
-Pushing a `v*` tag runs [the release workflow](.github/workflows/companion-release.yml), which builds both binaries on x86_64 and arm64 Linux and publishes them with the Omarchy plugin and the installer.
+Pushing a `v*` tag runs [the release workflow](.github/workflows/companion-release.yml), which builds both binaries on Linux (x86_64, arm64) and macOS (arm64) and publishes them with the Omarchy plugin and the installer.
 
 ## License
 
