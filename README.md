@@ -1,6 +1,6 @@
 # T3 Companion
 
-A small native companion for [T3 Code](https://github.com/pingdotgg/t3code) on Linux and macOS. It lists your recent threads, lets you read the latest messages and send a quick reply, and opens the full T3 app when you need it. On [Omarchy](https://omarchy.org) it sits in the bar; on macOS it sits in the menu bar with the same live badges; on other Linux desktops it uses the system tray.
+A small native companion for [T3 Code](https://github.com/pingdotgg/t3code) on Linux, macOS and Windows. It lists your recent threads, lets you read the latest messages and send a quick reply, and opens the full T3 app when you need it. On [Omarchy](https://omarchy.org) it sits in the bar; on macOS it sits in the menu bar with the same live badges; on Windows and other Linux desktops it uses the system tray.
 
 <p>
   <img src="docs/threads.png" width="380" alt="Recent threads with their project, status and provider">
@@ -9,23 +9,7 @@ A small native companion for [T3 Code](https://github.com/pingdotgg/t3code) on L
 
 ## Install
 
-Start T3 Code as a server first. The companion connects to it and authorizes itself with the `t3` CLI:
-
-```sh
-t3 service install
-```
-
-That keeps the server running in the background. `t3 serve` runs it in a terminal instead, and a running T3 desktop app counts too. Without the desktop app, **Open T3** opens the server's web UI in your browser.
-
-The desktop app's server lives as long as the app does. On macOS, closing its window (red button or Cmd+W) keeps it running; Cmd+Q quits the app and stops the server.
-
-To quit the app completely and still keep the server and its agents running, let the `t3` service own the server and use the app only as a client:
-
-1. `t3 service install`
-2. In the app, turn off **Settings → Environments → Local environment**. The app refuses to start its own server while the service holds the same T3 home.
-3. Run `t3 pair` and add the printed link in the app as an environment.
-
-Without a local environment the app cannot pick folders with the system dialog; see [T3 Code's remote access guide](https://github.com/pingdotgg/t3code/blob/main/docs/user/remote-access.md).
+Start T3 Code first: open the desktop app, or run `t3 serve` or `t3 service install`. The companion connects to that server and authorizes itself with the `t3` CLI. Without the desktop app, **Open T3** opens the server's web UI in your browser.
 
 Then install the companion. Pick the T3 desktop builds it should keep you on; they only apply when T3 runs from its AppImage.
 
@@ -41,9 +25,29 @@ Official T3 Code Nightly:
 curl -fsSL https://github.com/avillagran/t3-companion/releases/latest/download/install.sh | T3_COMPANION_UPDATES=nightly bash
 ```
 
-Run the same command again to update the companion. It downloads the latest release for your OS and CPU (Linux x86_64/aarch64, macOS arm64), checks its SHA-256, installs it under `~/.local/share/t3-companion-live`, and restarts the companion (via systemd on Linux or LaunchAgent + `~/Applications/T3 Companion.app` on macOS). To install a specific release, set `T3_COMPANION_TAG=v0.1.2`.
+Windows (PowerShell, with the T3 desktop app running):
+
+```powershell
+irm https://github.com/avillagran/t3-companion/releases/latest/download/install.ps1 | iex
+```
+
+Run the same command again to update the companion. It downloads the latest release for your OS and CPU (Linux x86_64/aarch64, macOS arm64, Windows x86_64), checks its SHA-256, installs it under `~/.local/share/t3-companion-live` (`%LOCALAPPDATA%\T3 Companion` on Windows), and restarts the companion (via systemd on Linux, a LaunchAgent + `~/Applications/T3 Companion.app` on macOS, or a sign-in entry on Windows). To install a specific release, set `T3_COMPANION_TAG=v0.1.2`.
 
 On the first install it authorizes the companion on this machine's T3 server with `t3 auth session issue`. That session can read threads and send replies, and it lasts a year. Your configuration in `~/.local/state/t3-companion-live/config.json` is kept on updates. To follow other T3 servers too, see [docs/configuration.md](docs/configuration.md).
+
+## Background server
+
+The desktop app's server lives as long as the app does: quit T3 completely (Cmd+Q on macOS, **Quit** on Linux and Windows) and your agents stop with it. Turn on **Background server** to keep them working while the app is closed, so you can quit T3 to free its memory.
+
+The companion offers this the first time it runs; you can also turn it on or off later from its menu or **Preferences**. When you turn it on, the companion:
+
+1. closes T3 and starts T3's server as a background service (systemd on Linux, a LaunchAgent on macOS, a process the companion keeps alive on Windows),
+2. turns off T3's local environment, since only one server can own your T3 data,
+3. reopens T3 with a pairing link. Click **Confirm** when T3 asks *Add the backend at http://127.0.0.1:…?*.
+
+From then on T3 is a client of that server: quit it whenever you like and reopen it to pick up where your agents are. Turning **Background server** off stops the service, gives T3 back its own server, and reopens it. Update restarts and the server's log (`server.log` in the companion's state folder) are handled by the companion too.
+
+While it is on, T3 cannot pick folders with the system dialog; see [T3 Code's remote access guide](https://github.com/pingdotgg/t3code/blob/main/docs/user/remote-access.md). If you already run `t3 service install`, the companion leaves that service alone.
 
 ## T3 updates
 
@@ -69,6 +73,8 @@ t3-companion-live logs                                             # logs
 
 ## Uninstall
 
+Turn off **Background server** first, so T3 gets its own server back.
+
 Linux:
 
 ```sh
@@ -87,6 +93,15 @@ rm -rf ~/.local/share/t3-companion-live ~/.local/state/t3-companion-live \
   ~/Applications/"T3 Companion.app" ~/.local/bin/t3-companion-live
 ```
 
+Windows (PowerShell):
+
+```powershell
+$r = "$env:LOCALAPPDATA\T3 Companion"
+Remove-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run' -Name 'T3 Companion' -ErrorAction SilentlyContinue
+try { Stop-Process -Id (Get-Content -Raw "$r\state\runtime.json" | ConvertFrom-Json).pid } catch {}
+Remove-Item -Recurse -Force $r
+```
+
 ## Build
 
 The viewer is built with [lib-fltk-omarchy-rust](https://github.com/avillagran/lib-fltk-omarchy-rust), checked out next to this repository as `lib-fltk-omarchy`.
@@ -96,7 +111,7 @@ cargo build --release --locked --manifest-path native/panel/Cargo.toml
 cargo build --release --locked --manifest-path native/manager/Cargo.toml
 ```
 
-Pushing a `v*` tag runs [the release workflow](.github/workflows/companion-release.yml), which builds both binaries on Linux (x86_64, arm64) and macOS (arm64) and publishes them with the Omarchy plugin and the installer.
+Pushing a `v*` tag runs [the release workflow](.github/workflows/companion-release.yml), which builds both binaries on Linux (x86_64, arm64), macOS (arm64) and Windows (x86_64) and publishes them with the Omarchy plugin and the installer.
 
 ## License
 
