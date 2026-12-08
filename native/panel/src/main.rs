@@ -80,7 +80,9 @@ impl ServerCard {
             let step = match step {
                 "closing" => tr!("Closing T3…"),
                 "starting" => tr!("Starting the background server…"),
-                "pairing" => tr!("Connecting T3 to the server. Confirm “Add the backend” in T3."),
+                "pairing" => tr!(
+                    "Connecting T3 to the server. When T3 asks “Add the backend…?”, click Confirm."
+                ),
                 "stopping" => tr!("Stopping the background server…"),
                 _ => tr!("Opening T3…"),
             };
@@ -96,7 +98,7 @@ impl ServerCard {
             };
             (Some(done), false, true)
         } else if summary["welcome"] == true {
-            (Some(tr!("Keep T3's server running in the background: quit the app completely to free memory while your agents keep working. T3 restarts once and asks you to confirm “Add the backend”.")), true, false)
+            (Some(tr!("Keep T3's server running in the background: quit the app completely to free memory while your agents keep working. T3 restarts once; click Confirm when it asks to add the backend.")), true, false)
         } else {
             (None, false, false)
         };
@@ -380,7 +382,7 @@ fn main() {
     // The T3 palette must survive desktop theme changes on every OS.
     let app = App::without_theme_watch("dev.t3.bench.omarchy.fltk");
     let appearance_error = appearance::apply().err().map(|e| e.to_string());
-    fltk_omarchy::i18n::load(r#"{"es":{"Preferences":"Preferencias","Click opens recent threads":"Clic: hilos recientes","Recent threads":"Hilos recientes","Open T3":"Abrir T3","Reply":"Responder","Open thread":"Ir al chat ↗","Close preview":"Cerrar visor","Click opens T3":"Clic: abrir T3","Fixture workload — no real agents":"Carga de prueba común · sin agentes reales","Replies are queued":"Las respuestas se envían en cola.","Reply queued":"Respuesta encolada","Write a reply…":"Escribe una respuesta…","You":"Tú","Sending…":"Enviando…","Background server":"Servidor en segundo plano","Turn on":"Activar","Not now":"Ahora no","OK":"Entendido","Closing T3…":"Cerrando T3…","Starting the background server…":"Iniciando el servidor en segundo plano…","Connecting T3 to the server. Confirm “Add the backend” in T3.":"Conectando T3 con el servidor. Confirma «Add the backend» en T3.","Stopping the background server…":"Deteniendo el servidor en segundo plano…","Opening T3…":"Abriendo T3…","Done. Quit T3 whenever you like; the server and your agents keep running.":"Listo. Cierra T3 cuando quieras: el servidor y tus agentes siguen funcionando.","Done. T3 runs its own server again.":"Listo. T3 vuelve a usar su propio servidor.","Keep T3's server running in the background: quit the app completely to free memory while your agents keep working. T3 restarts once and asks you to confirm “Add the backend”.":"Deja el servidor de T3 corriendo en segundo plano: cierra la app por completo para liberar memoria mientras tus agentes siguen trabajando. T3 se reinicia una vez y te pide confirmar «Add the backend»."}}"#).unwrap();
+    fltk_omarchy::i18n::load(r#"{"es":{"Preferences":"Preferencias","Click opens recent threads":"Clic: hilos recientes","Recent threads":"Hilos recientes","Open T3":"Abrir T3","Reply":"Responder","Open thread":"Ir al chat ↗","Close preview":"Cerrar visor","Click opens T3":"Clic: abrir T3","Fixture workload — no real agents":"Carga de prueba común · sin agentes reales","Replies are queued":"Las respuestas se envían en cola.","Reply queued":"Respuesta encolada","Write a reply…":"Escribe una respuesta…","You":"Tú","Sending…":"Enviando…","Background server":"Servidor en segundo plano","Turn on":"Activar","Not now":"Ahora no","OK":"Entendido","Closing T3…":"Cerrando T3…","Starting the background server…":"Iniciando el servidor en segundo plano…","Connecting T3 to the server. When T3 asks “Add the backend…?”, click Confirm.":"Conectando T3 con el servidor. Cuando T3 pregunte «Add the backend…?», pulsa Confirm.","Stopping the background server…":"Deteniendo el servidor en segundo plano…","Opening T3…":"Abriendo T3…","Done. Quit T3 whenever you like; the server and your agents keep running.":"Listo. Cierra T3 cuando quieras: el servidor y tus agentes siguen funcionando.","Done. T3 runs its own server again.":"Listo. T3 vuelve a usar su propio servidor.","Keep T3's server running in the background: quit the app completely to free memory while your agents keep working. T3 restarts once; click Confirm when it asks to add the backend.":"Deja el servidor de T3 corriendo en segundo plano: cierra la app por completo para liberar memoria mientras tus agentes siguen trabajando. T3 se reinicia una vez: pulsa Confirm cuando pida agregar el servidor («Add the backend»)."}}"#).unwrap();
     fltk_omarchy::i18n::set_locale(if std::env::var_os("T3_COMPANION_LIVE").is_some() {
         "es"
     } else {

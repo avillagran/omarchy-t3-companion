@@ -518,33 +518,97 @@ mod sys {
             .status();
     }
 
-    /// Main processes of the desktop app: its executable, minus Chromium helpers and servers that
-    /// the `t3` launcher runs with the same executable.
-    pub fn desktop_pids() -> Vec<u32> {
-        let Ok(out) = Command::new("ps")
-            .args(["axww", "-o", "pid=,args="])
-            .output()
-        else {
+    /// A process: PID, parent PID, executable path and command line.
+    pub type Row = (u32, u32, String, String);
+
+    /// Every process, identified by its real executable rather than its arguments, which may
+    /// mention any path.
+    #[cfg(target_os = "linux")]
+    fn processes() -> Vec<Row> {
+        let Ok(dir) = fs::read_dir("/proc") else {
             return vec![];
         };
-        String::from_utf8_lossy(&out.stdout)
-            .lines()
-            .filter_map(|line| {
-                let (pid, args) = line.trim().split_once(' ')?;
-                is_desktop_main(args.trim())
-                    .then(|| pid.parse().ok())
-                    .flatten()
+        dir.filter_map(Result::ok)
+            .filter_map(|entry| {
+                let pid: u32 = entry.file_name().to_str()?.parse().ok()?;
+                let exe = fs::read_link(entry.path().join("exe")).ok()?;
+                let stat = fs::read_to_string(entry.path().join("stat")).ok()?;
+                let ppid = stat
+                    .rsplit_once(')')?
+                    .1
+                    .split_whitespace()
+                    .nth(1)?
+                    .parse()
+                    .ok()?;
+                let args = fs::read(entry.path().join("cmdline")).ok()?;
+                let args = String::from_utf8_lossy(&args).replace('\0', " ");
+                Some((pid, ppid, exe.to_string_lossy().into_owned(), args))
             })
+            .collect()
+    }
+
+    #[cfg(target_os = "macos")]
+    fn processes() -> Vec<Row> {
+        let table = |column: &str| -> std::collections::HashMap<u32, (u32, String)> {
+            let Ok(out) = Command::new("ps")
+                .args(["-axww", "-o", &format!("pid=,ppid=,{column}=")])
+                .output()
+            else {
+                return Default::default();
+            };
+            String::from_utf8_lossy(&out.stdout)
+                .lines()
+                .filter_map(|line| {
+                    let line = line.trim_start();
+                    let (pid, rest) = line.split_once(char::is_whitespace)?;
+                    let rest = rest.trim_start();
+                    let (ppid, value) = rest.split_once(char::is_whitespace).unwrap_or((rest, ""));
+                    Some((
+                        pid.parse().ok()?,
+                        (ppid.parse().ok()?, value.trim().to_owned()),
+                    ))
+                })
+                .collect()
+        };
+        let args = table("args");
+        table("comm")
+            .into_iter()
+            .map(|(pid, (ppid, exe))| {
+                let args = args.get(&pid).map(|(_, a)| a.clone()).unwrap_or_default();
+                (pid, ppid, exe, args)
+            })
+            .collect()
+    }
+
+    /// Main processes of the desktop app. Every Chromium helper and Node child runs the same
+    /// executable under the main process, so the main one is the app process whose parent is not.
+    pub fn desktop_pids() -> Vec<u32> {
+        main_pids(&processes())
+            .into_iter()
             .filter(|pid| *pid != std::process::id())
             .collect()
     }
 
-    pub fn is_desktop_main(args: &str) -> bool {
-        let exe = args.split(" --").next().unwrap_or(args);
-        let app = exe.ends_with("/t3code") || exe.contains(".app/Contents/MacOS/T3 Code");
-        app && !args.contains("--type=")
-            && !args.contains("dist/bin.mjs")
-            && !exe.contains("Helper")
+    pub fn main_pids(rows: &[Row]) -> Vec<u32> {
+        let is_app = |exe: &str| {
+            let name = Path::new(exe)
+                .file_name()
+                .and_then(|n| n.to_str())
+                .unwrap_or("");
+            name == "t3code"
+                || (exe.contains(".app/Contents/MacOS/T3 Code") && !name.contains("Helper"))
+        };
+        let app: std::collections::HashSet<u32> = rows
+            .iter()
+            .filter(|(_, _, exe, _)| is_app(exe))
+            .map(|(pid, ..)| *pid)
+            .collect();
+        rows.iter()
+            .filter(|(pid, ppid, _, args)| {
+                app.contains(pid) && !app.contains(ppid) && !args.contains("bin.mjs")
+            })
+            .map(|(pid, ..)| *pid)
+            .collect()
     }
 
     pub fn t3_command(paths: &Paths) -> Result<Command, String> {
@@ -766,7 +830,7 @@ mod sys {
 
     pub fn desktop_pids() -> Vec<u32> {
         powershell(
-            "Get-CimInstance Win32_Process -Filter \"Name LIKE 'T3 Code%'\" | Where-Object { $_.CommandLine -notmatch '--type=' -and $_.CommandLine -notmatch 'bin\\.mjs' } | ForEach-Object { $_.ProcessId }",
+            "$p = @(Get-CimInstance Win32_Process -Filter \"Name LIKE 'T3 Code%'\"); $ids = $p.ProcessId; $p | Where-Object { $ids -notcontains $_.ParentProcessId -and $_.CommandLine -notmatch 'bin\\.mjs' } | ForEach-Object { $_.ProcessId }",
         )
         .unwrap_or_default()
         .lines()
@@ -947,21 +1011,26 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
-    fn desktop_main_process_excludes_helpers_and_launcher_servers() {
-        use sys::is_desktop_main;
-        assert!(is_desktop_main("/tmp/.mount_T3-CoabcD/t3code"));
-        assert!(is_desktop_main(
-            "/Applications/T3 Code.app/Contents/MacOS/T3 Code"
-        ));
-        assert!(!is_desktop_main(
-            "/tmp/.mount_T3-CoabcD/t3code --type=renderer --lang=en"
-        ));
-        assert!(!is_desktop_main(
-            "/tmp/.mount_T3-CoabcD/t3code /tmp/.mount_T3-CoabcD/resources/app.asar/apps/server/dist/bin.mjs serve"
-        ));
-        assert!(!is_desktop_main(
-            "/Applications/T3 Code.app/Contents/Frameworks/T3 Code Helper (Renderer).app/Contents/MacOS/T3 Code Helper (Renderer)"
-        ));
+    fn desktop_main_process_is_the_app_process_without_an_app_parent() {
+        let m = "/home/me/.tmp/.mount_T3-CodfFhggL";
+        let t3 = format!("{m}/t3code");
+        let mac = "/Applications/T3 Code.app/Contents/MacOS/T3 Code";
+        let row = |pid, ppid, exe: &str, args: String| (pid, ppid, exe.to_owned(), args);
+        let rows = vec![
+            row(10, 1, "/usr/bin/T3-Code.AppImage", String::new()),
+            row(11, 10, &t3, t3.clone()),
+            row(12, 11, &t3, format!("{t3} --type=zygote --no-zygote-sandbox")),
+            row(13, 11, &t3, format!("{t3} --max-semi-space-size=8 --require x.cjs")),
+            row(14, 13, &t3, format!("{t3} --input-type=module -e /** proxy */")),
+            row(20, 19, &t3, format!("{t3} {m}/resources/app.asar/apps/server/dist/bin.mjs serve")),
+            row(21, 20, &t3, format!("{t3} --input-type=module -e /** proxy */")),
+            row(30, 1, mac, mac.into()),
+            row(31, 30, "/Applications/T3 Code.app/Contents/Frameworks/T3 Code Helper (Renderer).app/Contents/MacOS/T3 Code Helper (Renderer)", "--type=renderer".into()),
+            // Arguments that merely mention the app's paths are not the app.
+            row(40, 1, "/usr/bin/bwrap", "bwrap --tmpfs /home/me/.local/share/t3code --tmpfs /x".into()),
+            row(41, 1, "/usr/bin/ls", format!("ls {t3}")),
+        ];
+        assert_eq!(sys::main_pids(&rows), vec![11, 30]);
     }
 
     #[cfg(target_os = "linux")]
