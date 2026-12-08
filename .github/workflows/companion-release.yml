@@ -28,7 +28,8 @@ jobs:
             runner: macos-latest
           - os: windows
             arch: x86_64
-            runner: windows-latest
+            # fltk-sys 1.5.23 cannot build with the MSVC in Visual Studio 2026 (copysign).
+            runner: windows-2022
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 40
     env:
