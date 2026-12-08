@@ -13,6 +13,7 @@ BarWidget {
   Commons.Translations { id: strings; directory: Qt.resolvedUrl("i18n") }
   property var status: ({})
   property var update: UpdateStatus.read({})
+  property var serverMode: ({})
   property real now: Date.now()
   readonly property bool live: status.running === true && status.connected === true && now - (status.updatedAt || 0) < 60000
   readonly property var counts: live ? status.counts : ({working:0, waiting:0, done:0, failed:0})
@@ -25,7 +26,7 @@ BarWidget {
     watchChanges: true
     printErrors: false
     onFileChanged: reload()
-    onLoaded: { try { var raw = JSON.parse(text()); root.status = Status.read(raw); root.update = UpdateStatus.read(raw.update) } catch (e) { root.status = Status.read({}); root.update = UpdateStatus.read({}) }; root.now = Date.now() }
+    onLoaded: { try { var raw = JSON.parse(text()); root.status = Status.read(raw); root.update = UpdateStatus.read(raw.update); root.serverMode = (raw.serverMode && typeof raw.serverMode === "object") ? raw.serverMode : ({}) } catch (e) { root.status = Status.read({}); root.update = UpdateStatus.read({}) }; root.now = Date.now() }
     onLoadFailed: { root.status = Status.read({}); root.update = UpdateStatus.read({}) }
   }
   property var dock: ({})
@@ -108,6 +109,7 @@ BarWidget {
     if (u.pendingRestart) lines.push(strings.t("update.pending"))
     if (u.busy) lines.push(strings.t("update.busy."+u.busy))
     if (u.error) lines.push(strings.t("update.error").arg(u.error))
+    if (root.serverMode.error) lines.push(strings.t("server.error").arg(root.serverMode.error))
     return lines.join("\n")
   }
   readonly property real contentWidth: row.implicitWidth + Style.space(6)
@@ -263,6 +265,9 @@ BarWidget {
           items.push({key:"update.check",action:"update-check"})
           if (root.update.problems.length) items.push({key:"update.retry",action:"update-retry"})
           if (root.update.hasPrevious) items.push({key:"update.rollback",action:"update-rollback"})
+          var server=root.serverMode
+          if (!server.busy && server.enabled === true) items.push({key:"server.disable",action:"server-disable"})
+          else if (!server.busy && server.available === true && server.external !== true) items.push({key:"server.enable",action:"server-enable"})
           return items
         }
         delegate: Item {

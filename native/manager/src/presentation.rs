@@ -42,7 +42,7 @@ pub fn status(snapshot: &Value, update: &Value, opened: bool, connected: bool) -
     for key in ["working", "waiting", "done", "failed"] {
         counts[key] = json!(snapshot["counts"][key].as_u64().unwrap_or(0).min(999999));
     }
-    json!({"schemaVersion":1,"running":true,"connected":connected,"updatedAt":SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_millis() as u64,"panelOpen":opened,"counts":counts,"partial":snapshot["counts"]["partial"]==true,"update":update})
+    json!({"schemaVersion":1,"running":true,"connected":connected,"updatedAt":SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_millis() as u64,"panelOpen":opened,"counts":counts,"partial":snapshot["counts"]["partial"]==true,"update":update,"serverMode":snapshot["serverMode"]})
 }
 pub fn publish(
     config: &Value,

@@ -135,6 +135,7 @@ pub struct Updater {
     last_check: Option<Instant>,
     pub error: Option<String>,
     pub busy: Option<&'static str>,
+    server: crate::server_mode::Paths,
 }
 
 impl Updater {
@@ -171,6 +172,7 @@ impl Updater {
             last_check: None,
             error: None,
             busy: None,
+            server: crate::server_mode::Paths::new(config),
         })
     }
 
@@ -202,10 +204,23 @@ impl Updater {
         })
     }
 
+    /// Version of the running server: the app's own, or the background server's in server mode.
+    fn running_version(&self) -> Option<(u64, String)> {
+        if !self.server.enabled() {
+            return self.desktop_pid();
+        }
+        let runtime: Value = serde_json::from_slice(&fs::read(&self.runtime).ok()?).ok()?;
+        let pid = runtime["pid"].as_u64().filter(|p| alive(*p))?;
+        Some((
+            pid,
+            runtime["serverVersion"].as_str().unwrap_or("").to_owned(),
+        ))
+    }
+
     pub fn pending_restart(&self) -> bool {
         match (
             self.installed().filter(|t| version_key(t).is_some()),
-            self.desktop_pid(),
+            self.running_version(),
         ) {
             (Some(tag), Some((_, running))) => tag.trim_start_matches('v') != running,
             _ => false,
@@ -238,7 +253,13 @@ impl Updater {
             .as_str()
             .is_some_and(|r| r != self.repository);
         if let (true, Some(state)) = (switched, self.state.as_object_mut()) {
-            for key in ["installedTag", "previousTag", "heldTag", "report", "conflictNotified"] {
+            for key in [
+                "installedTag",
+                "previousTag",
+                "heldTag",
+                "report",
+                "conflictNotified",
+            ] {
                 state.remove(key);
             }
         }
@@ -259,10 +280,7 @@ impl Updater {
             .into_json()
             .map_err(|e| e.to_string())?;
         let builds = builds(&releases);
-        let latest = builds
-            .first()
-            .ok_or("No build for this machine")?
-            .clone();
+        let latest = builds.first().ok_or("No build for this machine")?.clone();
         let tag = latest["tag"].as_str().unwrap().to_owned();
         self.follow_channel();
         if self.installed().is_none() && self.app.exists() {
@@ -312,10 +330,8 @@ impl Updater {
                 &format!(
                     "{}{}",
                     match self.summary()["patchesTotal"].as_u64() {
-                        Some(total) if total > 0 => format!(
-                            "{}/{total} parches dentro. ",
-                            self.summary()["patchesOk"]
-                        ),
+                        Some(total) if total > 0 =>
+                            format!("{}/{total} parches dentro. ", self.summary()["patchesOk"]),
                         _ => String::new(),
                     },
                     if running {
@@ -357,9 +373,12 @@ impl Updater {
                 let _ = fs::remove_file(&download);
                 return Err("Downloaded build failed its checksum".to_string());
             }
-            use std::os::unix::fs::PermissionsExt;
-            fs::set_permissions(&download, fs::Permissions::from_mode(0o755))
-                .map_err(|e| e.to_string())?;
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                fs::set_permissions(&download, fs::Permissions::from_mode(0o755))
+                    .map_err(|e| e.to_string())?;
+            }
             if self.app.exists() {
                 fs::rename(&self.app, self.prev()).map_err(|e| e.to_string())?;
             }
@@ -406,6 +425,16 @@ impl Updater {
 
     /// Quits the desktop app gracefully and starts the installed image again.
     pub fn restart(&mut self) -> Result<(), String> {
+        if self.server.enabled() {
+            self.busy = Some("restarting");
+            let mut mode = crate::server_mode::ServerMode::from_paths(self.server.clone());
+            let result = mode.restart_for_update();
+            self.busy = None;
+            return match result? {
+                true => launch(&self.app),
+                false => Ok(()),
+            };
+        }
         if let Some((pid, _)) = self.desktop_pid() {
             self.busy = Some("restarting");
             let status = Command::new("kill")
@@ -454,6 +483,11 @@ impl Updater {
 
 /// Starts T3 in its own scope so it outlives this manager, with its built-in updater off.
 pub fn launch(app: &Path) -> Result<(), String> {
+    launch_with(app, None, true)
+}
+
+/// Starts T3, optionally handing it a `t3code://` link.
+pub fn launch_with(app: &Path, link: Option<&str>, updates_off: bool) -> Result<(), String> {
     let mut command = if Path::new("/usr/bin/systemd-run").exists() {
         let mut c = Command::new("systemd-run");
         c.args([
@@ -469,8 +503,13 @@ pub fn launch(app: &Path) -> Result<(), String> {
     } else {
         Command::new(app)
     };
+    if let Some(link) = link {
+        command.arg(link);
+    }
+    if updates_off {
+        command.env("T3CODE_DISABLE_AUTO_UPDATE", "1");
+    }
     command
-        .env("T3CODE_DISABLE_AUTO_UPDATE", "1")
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
@@ -548,9 +587,11 @@ mod tests {
 
     #[test]
     fn switching_channels_forgets_the_old_channel_tags() {
-        let config = |repo: &str| json!({"appExecutable":"/nonexistent/T3-Code.AppImage",
+        let config = |repo: &str| {
+            json!({"appExecutable":"/nonexistent/T3-Code.AppImage",
             "servers":[{"runtimeFile":"/nonexistent/runtime.json"}],
-            "updates":{"repository":repo,"stateFile":"/nonexistent/state.json"}});
+            "updates":{"repository":repo,"stateFile":"/nonexistent/state.json"}})
+        };
         let mut u = Updater::new(&config("pingdotgg/t3code")).unwrap();
         u.state = json!({"installedTag":"v0.1.15-nightly.20261206.57991","heldTag":"x"});
         u.follow_channel();

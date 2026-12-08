@@ -37,5 +37,8 @@
   "update.restart": "Restart T3 to update",
   "update.check": "Check for updates",
   "update.retry": "Retry the patched build",
-  "update.rollback": "Go back to the previous version"
+  "update.rollback": "Go back to the previous version",
+  "server.enable": "Turn on background server",
+  "server.disable": "Turn off background server",
+  "server.error": "Background server: %1"
 }

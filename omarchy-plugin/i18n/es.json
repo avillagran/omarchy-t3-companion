@@ -37,5 +37,8 @@
   "update.restart": "Reiniciar T3 para actualizar",
   "update.check": "Buscar actualización",
   "update.retry": "Reintentar build con parches",
-  "update.rollback": "Volver a la versión anterior"
+  "update.rollback": "Volver a la versión anterior",
+  "server.enable": "Activar servidor en segundo plano",
+  "server.disable": "Desactivar servidor en segundo plano",
+  "server.error": "Servidor en segundo plano: %1"
 }

@@ -12,7 +12,7 @@ use fltk_omarchy::{
     edit::Composer,
     layout::{self, FlexExt},
     popups::{PopupItem, PopupMenu},
-    text::{Message, RichText},
+    text::{Message, RichLabel, RichText},
     tr,
     widgets::{glyph, ActionButton, Button, Label, TextStyle, Tone},
     App, AppWindow, ListModel, State, Subscription,
@@ -57,6 +57,96 @@ struct Ui {
     _subs: Vec<Subscription>,
     font_loaded: bool,
     sidebar: sidebar::Sidebar,
+    server: ServerCard,
+}
+/// The background server card: the welcome offer, progress while it switches, and the outcome.
+struct ServerCard {
+    body: fltk::group::Flex,
+    card: fltk::group::Flex,
+    label: RichLabel,
+    offer: fltk::group::Flex,
+    ack: fltk::group::Flex,
+    summary: Value,
+    was_busy: bool,
+    acked: Option<String>,
+}
+impl ServerCard {
+    fn apply(&mut self, summary: Value) {
+        let busy = summary["busy"].as_str();
+        let error = summary["error"].as_str().map(str::to_owned);
+        let finished = self.was_busy && busy.is_none() && error.is_none();
+        self.was_busy = busy.is_some();
+        let (text, offer, ack) = if let Some(step) = busy {
+            let step = match step {
+                "closing" => tr!("Closing T3…"),
+                "starting" => tr!("Starting the background server…"),
+                "pairing" => tr!("Connecting T3 to the server. Confirm “Add the backend” in T3."),
+                "stopping" => tr!("Stopping the background server…"),
+                _ => tr!("Opening T3…"),
+            };
+            (Some(step), false, false)
+        } else if error.is_some() && self.acked != error {
+            (error.clone(), false, true)
+        } else if finished {
+            self.acked = None;
+            let done = if summary["enabled"] == true {
+                tr!("Done. Quit T3 whenever you like; the server and your agents keep running.")
+            } else {
+                tr!("Done. T3 runs its own server again.")
+            };
+            (Some(done), false, true)
+        } else if summary["welcome"] == true {
+            (Some(tr!("Keep T3's server running in the background: quit the app completely to free memory while your agents keep working. T3 restarts once and asks you to confirm “Add the backend”.")), true, false)
+        } else {
+            (None, false, false)
+        };
+        if let Some(text) = &text {
+            // Set synchronously: the label refits itself to one line, and the card size must win.
+            self.label.set_markdown(text);
+            self.fit(text, offer || ack);
+        }
+        if self.summary["error"] != summary["error"] && error.is_none() {
+            self.acked = None;
+        }
+        self.summary = summary;
+        layout::set_visible(&self.offer, offer);
+        layout::set_visible(&self.ack, ack);
+        layout::set_visible(&self.card, text.is_some());
+    }
+    /// Sizes the card to its wrapped text: the label centers vertically in whatever it is given.
+    fn fit(&mut self, text: &str, buttons: bool) {
+        let width = (self.body.w() - 28).max(200);
+        let mut lines = 1;
+        let mut line = String::new();
+        for word in text.split_whitespace() {
+            let next = if line.is_empty() {
+                word.to_owned()
+            } else {
+                format!("{line} {word}")
+            };
+            // The offscreen measure runs a little narrower than the rendered font.
+            let measured = fltk_omarchy::widgets::measure_offscreen(&next, 14) * 11 / 10;
+            if !line.is_empty() && measured > width {
+                lines += 1;
+                line = word.to_owned();
+            } else {
+                line = next;
+            }
+        }
+        let text_h = lines * 20;
+        self.card.fixed(&*self.label, text_h);
+        self.body.fixed(
+            &self.card,
+            16 + 18 + 6 + text_h + if buttons { 6 + 28 } else { 0 },
+        );
+    }
+    fn acknowledge(&mut self) {
+        self.acked = self.summary["error"].as_str().map(str::to_owned);
+        self.was_busy = false;
+        let summary = self.summary.clone();
+        self.apply(summary);
+        layout::set_visible(&self.card, false);
+    }
 }
 impl Ui {
     fn report(&self) {
@@ -122,6 +212,9 @@ impl Ui {
                     if let Some(notice) = v["notice"].as_str().filter(|_| !self.reply_notice) {
                         self.notice.set(notice.into());
                     }
+                    if v["serverMode"].is_object() && v["serverMode"] != self.server.summary {
+                        self.server.apply(v["serverMode"].clone());
+                    }
                     let action = v["defaultAction"] == "app";
                     if self.open_app.get() != action {
                         self.open_app.set(action);
@@ -139,7 +232,11 @@ impl Ui {
                     .map(|m| {
                         format!(
                             "{}\n{}",
-                            if m["role"] == "user" { tr!("You") } else { "T3".into() },
+                            if m["role"] == "user" {
+                                tr!("You")
+                            } else {
+                                "T3".into()
+                            },
                             m["text"].as_str().unwrap_or("")
                         )
                     })
@@ -195,16 +292,36 @@ impl Ui {
                 }
             }
             "preferences" => {
-                let items = vec![
+                let server = &self.server.summary;
+                let mut items = vec![
                     PopupItem::new(glyph::PLAY, &tr!("Click opens T3"))
                         .checked(self.open_app.get()),
                     PopupItem::new(glyph::PLAY, &tr!("Click opens recent threads"))
                         .checked(!self.open_app.get()),
                 ];
-                PopupMenu::open(&*self.settings, items, |index| {
-                    enqueue(json!({"type":"default-choice","app":index==0}))
+                let switchable = server["busy"].is_null()
+                    && (server["enabled"] == true || server["available"] == true);
+                if switchable {
+                    items.push(
+                        PopupItem::new(glyph::PLAY, &tr!("Background server"))
+                            .checked(server["enabled"] == true),
+                    );
+                }
+                let enabled = server["enabled"] == true;
+                PopupMenu::open(&*self.settings, items, move |index| match index {
+                    2 => emit(
+                        json!({"type":"server-mode","text":if enabled {"disable"} else {"enable"}}),
+                    ),
+                    _ => enqueue(json!({"type":"default-choice","app":index==0})),
                 });
             }
+            "server-mode" => self.server.apply(v),
+            "server-enable" => emit(json!({"type":"server-mode","text":"enable"})),
+            "server-dismiss" => {
+                emit(json!({"type":"server-mode","text":"dismiss"}));
+                layout::set_visible(&self.server.card, false);
+            }
+            "server-ack" => self.server.acknowledge(),
             "default-choice" => {
                 let choice = v["app"].as_bool().unwrap_or(false);
                 if self.open_app.get() != choice {
@@ -263,7 +380,7 @@ fn main() {
     // The T3 palette must survive desktop theme changes on every OS.
     let app = App::without_theme_watch("dev.t3.bench.omarchy.fltk");
     let appearance_error = appearance::apply().err().map(|e| e.to_string());
-    fltk_omarchy::i18n::load(r#"{"es":{"Preferences":"Preferencias","Click opens recent threads":"Clic: hilos recientes","Recent threads":"Hilos recientes","Open T3":"Abrir T3","Reply":"Responder","Open thread":"Ir al chat ↗","Close preview":"Cerrar visor","Click opens T3":"Clic: abrir T3","Fixture workload — no real agents":"Carga de prueba común · sin agentes reales","Replies are queued":"Las respuestas se envían en cola.","Reply queued":"Respuesta encolada","Write a reply…":"Escribe una respuesta…","You":"Tú","Sending…":"Enviando…"}}"#).unwrap();
+    fltk_omarchy::i18n::load(r#"{"es":{"Preferences":"Preferencias","Click opens recent threads":"Clic: hilos recientes","Recent threads":"Hilos recientes","Open T3":"Abrir T3","Reply":"Responder","Open thread":"Ir al chat ↗","Close preview":"Cerrar visor","Click opens T3":"Clic: abrir T3","Fixture workload — no real agents":"Carga de prueba común · sin agentes reales","Replies are queued":"Las respuestas se envían en cola.","Reply queued":"Respuesta encolada","Write a reply…":"Escribe una respuesta…","You":"Tú","Sending…":"Enviando…","Background server":"Servidor en segundo plano","Turn on":"Activar","Not now":"Ahora no","OK":"Entendido","Closing T3…":"Cerrando T3…","Starting the background server…":"Iniciando el servidor en segundo plano…","Connecting T3 to the server. Confirm “Add the backend” in T3.":"Conectando T3 con el servidor. Confirma «Add the backend» en T3.","Stopping the background server…":"Deteniendo el servidor en segundo plano…","Opening T3…":"Abriendo T3…","Done. Quit T3 whenever you like; the server and your agents keep running.":"Listo. Cierra T3 cuando quieras: el servidor y tus agentes siguen funcionando.","Done. T3 runs its own server again.":"Listo. T3 vuelve a usar su propio servidor.","Keep T3's server running in the background: quit the app completely to free memory while your agents keep working. T3 restarts once and asks you to confirm “Add the backend”.":"Deja el servidor de T3 corriendo en segundo plano: cierra la app por completo para liberar memoria mientras tus agentes siguen trabajando. T3 se reinicia una vez y te pide confirmar «Add the backend»."}}"#).unwrap();
     fltk_omarchy::i18n::set_locale(if std::env::var_os("T3_COMPANION_LIVE").is_some() {
         "es"
     } else {
@@ -286,6 +403,41 @@ fn main() {
     if let Some(error) = &appearance_error {
         body.fit(&*Label::new(error));
     }
+    let mut server_card = layout::column();
+    server_card.set_margins(10, 8, 10, 8);
+    server_card.set_spacing(6);
+    server_card.fixed(
+        &*Label::styled(&tr!("Background server"), TextStyle::BodySmall).bold(),
+        18,
+    );
+    let server_label = RichLabel::new("");
+    server_card.fixed(&*server_label, 20);
+    let mut offer = layout::row();
+    offer.set_spacing(8);
+    offer.fit(
+        &*Button::new(&tr!("Turn on"))
+            .primary()
+            .font_size(12)
+            .on_click(|| enqueue(json!({"type":"server-enable"}))),
+    );
+    offer.fit(
+        &*Button::new(&tr!("Not now"))
+            .font_size(12)
+            .on_click(|| enqueue(json!({"type":"server-dismiss"}))),
+    );
+    offer.end();
+    server_card.fixed(&offer, 28);
+    let mut ack = layout::row();
+    ack.fit(
+        &*Button::new(&tr!("OK"))
+            .font_size(12)
+            .on_click(|| enqueue(json!({"type":"server-ack"}))),
+    );
+    ack.end();
+    server_card.fixed(&ack, 28);
+    server_card.end();
+    body.fixed(&server_card, 150);
+    layout::set_visible(&server_card, false);
     let open_app = State::new(false);
     let model = ListModel::new(|t: &Value| t["threadId"].as_str().unwrap().to_string());
     let selected = State::new(None::<usize>);
@@ -405,6 +557,16 @@ fn main() {
             _subs: subs,
             font_loaded: appearance_error.is_none(),
             sidebar: list,
+            server: ServerCard {
+                body: body.clone(),
+                card: server_card,
+                label: server_label,
+                offer,
+                ack,
+                summary: Value::Null,
+                was_busy: false,
+                acked: None,
+            },
         })
     });
     std::thread::spawn(|| {

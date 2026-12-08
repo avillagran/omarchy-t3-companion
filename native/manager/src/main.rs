@@ -4,6 +4,7 @@ mod client_rpc;
 mod live;
 mod presentation;
 mod read_state;
+mod server_mode;
 #[path = "../../thread_metadata.rs"]
 mod thread_metadata;
 mod tray;
@@ -41,6 +42,8 @@ struct State {
     connected: bool,
     update: Value,
     updates: Option<mpsc::Sender<String>>,
+    server: Option<mpsc::Sender<String>>,
+    server_mode: Value,
     anchor: Option<(i32, i32, i32, i32)>,
 }
 impl State {
@@ -53,6 +56,7 @@ impl State {
             "panelOpen": self.popup.is_some(),
             "counts": self.snapshot["counts"],
             "update": self.update,
+            "serverMode": self.server_mode,
         });
         self.tray(payload);
     }
@@ -113,6 +117,7 @@ impl State {
     fn refresh(&mut self) -> Result<(), String> {
         let mut v = self.backend(json!({"type":"snapshot"}))?;
         v["defaultAction"] = json!(self.action);
+        v["serverMode"] = self.server_mode.clone();
         self.snapshot = v;
         self.publish(true);
         self.broadcast(json!({"type":"snapshot"}));
@@ -164,6 +169,16 @@ impl State {
                 );
                 Ok(json!({"ok":true}))
             }
+            "server-mode" => {
+                let action = match v["text"].as_str().unwrap_or("") {
+                    "enable" => "server-enable",
+                    "disable" => "server-disable",
+                    "dismiss" => "server-dismiss",
+                    _ => return Err("Unsupported server mode action".into()),
+                };
+                self.server_action(action);
+                Ok(json!({"ok":true}))
+            }
             "default" => {
                 self.action = if v["text"] == "app" { "app" } else { "panel" }.into();
                 if let Some(path) = self.config["preferencesFile"].as_str() {
@@ -175,6 +190,19 @@ impl State {
             }
             _ => Err("Unsupported request".into()),
         }
+    }
+    fn server_action(&mut self, action: &str) {
+        if let Some(tx) = &self.server {
+            let _ = tx.send(action.into());
+        }
+    }
+    fn set_server_mode(&mut self, summary: Value) {
+        self.server_mode = summary.clone();
+        self.snapshot["serverMode"] = summary.clone();
+        let mut message = summary;
+        message["type"] = json!("server-mode");
+        self.write_popup(message);
+        self.republish();
     }
     fn close(&mut self) {
         if let Some(mut p) = self.popup.take() {
@@ -253,6 +281,50 @@ fn run_updates(
             updater.error = Some(error);
         }
         push(&updater);
+    }
+}
+fn run_server_mode(
+    mut mode: server_mode::ServerMode,
+    rx: mpsc::Receiver<String>,
+    state: Arc<Mutex<State>>,
+) {
+    let push = |m: &server_mode::ServerMode| {
+        state.lock().unwrap().set_server_mode(m.summary());
+    };
+    push(&mode);
+    loop {
+        let action = match rx.recv_timeout(Duration::from_secs(15)) {
+            Ok(action) => action,
+            Err(mpsc::RecvTimeoutError::Timeout) => {
+                mode.supervise();
+                let summary = mode.summary();
+                if state.lock().unwrap().server_mode != summary {
+                    push(&mode);
+                }
+                continue;
+            }
+            Err(mpsc::RecvTimeoutError::Disconnected) => break,
+        };
+        // An unknown working count could hide a running agent, so it blocks the switch.
+        let working = || {
+            state.lock().unwrap().snapshot["counts"]["working"]
+                .as_u64()
+                .unwrap_or(1)
+        };
+        mode.error = None;
+        let result = match action.as_str() {
+            "server-enable" => mode.enable(working(), &push),
+            "server-disable" => mode.disable(working(), &push),
+            "server-dismiss" => mode.dismiss_welcome(),
+            _ => Ok(()),
+        };
+        mode.busy = None;
+        if let Err(error) = result {
+            eprintln!("Server mode {action} failed: {error}");
+            mode.error = Some(error);
+        }
+        push(&mode);
+        let _ = state.lock().unwrap().refresh();
     }
 }
 fn show(shared: &Arc<Mutex<State>>) -> Result<(), String> {
@@ -376,6 +448,14 @@ fn main() {
         .expect("Cannot read configuration"),
     )
     .expect("Invalid configuration");
+    // Windows starts the manager from a Run key, which cannot set environment variables.
+    if let Some(environment) = config["environment"].as_object() {
+        for (key, value) in environment {
+            if let Some(value) = value.as_str() {
+                std::env::set_var(key, value);
+            }
+        }
+    }
     let omarchy = presentation::omarchy(&config);
     if omarchy || cfg!(target_os = "macos") {
         config["barCounts"] = json!(true);
@@ -433,6 +513,8 @@ fn main() {
         connected: false,
         update: Value::Null,
         updates: None,
+        server: None,
+        server_mode: Value::Null,
         anchor: None,
     }));
     {
@@ -461,6 +543,13 @@ fn main() {
         shared.lock().unwrap().updates = Some(tx.clone());
         let state = shared.clone();
         std::thread::spawn(move || run_updates(updater, rx, tx, state));
+    }
+    if config["live"] == true {
+        let (tx, rx) = mpsc::channel::<String>();
+        shared.lock().unwrap().server = Some(tx);
+        let state = shared.clone();
+        let mode = server_mode::ServerMode::new(&config);
+        std::thread::spawn(move || run_server_mode(mode, rx, state));
     }
     let (actions, events) = mpsc::channel::<String>();
     let (commands, inputs) = mpsc::channel();
@@ -542,6 +631,7 @@ fn main() {
                             let _ = tx.send(a.into());
                         }
                     }
+                    a if a.starts_with("server-") => s.server_action(a),
                     a if a.starts_with("default-") => {
                         let _ = s.rpc(json!({"type":"default","text":&a[8..]}));
                     }
@@ -653,6 +743,7 @@ fn main() {
                             let _ = state.lock().unwrap().refresh();
                         }
                         "drive" => state.lock().unwrap().broadcast(input),
+                        a if a.starts_with("server-") => state.lock().unwrap().server_action(a),
                         a if a.starts_with("update-") => {
                             if let Some(tx) = &state.lock().unwrap().updates {
                                 let _ = tx.send(a.into());
@@ -742,6 +833,8 @@ mod tests {
             connected: false,
             update: Value::Null,
             updates: None,
+            server: None,
+            server_mode: Value::Null,
             anchor: None,
         };
         s.rpc(json!({"type":"draft","threadId":"t","text":"keep me"}))

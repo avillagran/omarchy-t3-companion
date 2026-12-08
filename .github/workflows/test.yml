@@ -1,8 +1,9 @@
 name: Test
 on:
   push:
-    branches: [main]
+    branches: [main, 'feat/**']
   pull_request:
+  workflow_dispatch:
 permissions:
   contents: read
 jobs:
@@ -15,6 +16,8 @@ jobs:
             runner: ubuntu-24.04
           - os: macos
             runner: macos-latest
+          - os: windows
+            runner: windows-latest
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
     env:
@@ -47,7 +50,16 @@ jobs:
         run: brew install ninja
       - name: Test
         working-directory: companion
+        shell: bash
         run: |
           cargo test --locked --manifest-path native/panel/Cargo.toml
           cargo test --locked --manifest-path native/manager/Cargo.toml
           bash -n install.sh
+      - name: Check the Windows installer
+        if: matrix.os == 'windows'
+        working-directory: companion
+        shell: pwsh
+        run: |
+          $errors = $null
+          [System.Management.Automation.Language.Parser]::ParseFile("$PWD/install.ps1", [ref]$null, [ref]$errors) | Out-Null
+          if ($errors) { $errors | ForEach-Object { Write-Error $_.Message }; exit 1 }

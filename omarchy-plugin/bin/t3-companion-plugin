@@ -12,7 +12,8 @@ import companion_dock
 ANCHORED = ("open", "toggle", "app", "panel")
 command = sys.argv[1] if len(sys.argv) in (2, 3) else ""
 if command not in ["start", "open", "close", "toggle", "app", "panel", "panel-release", "refresh",
-                   "update-check", "update-restart", "update-rollback", "update-retry"]:
+                   "update-check", "update-restart", "update-rollback", "update-retry",
+                   "server-enable", "server-disable"]:
     raise SystemExit("Unknown companion action")
 anchor = read_anchor(sys.argv[2]) if len(sys.argv) == 3 and command in ANCHORED else None
 subprocess.run(["systemctl", "--user", "start", "t3-companion-live.service"], check=True)

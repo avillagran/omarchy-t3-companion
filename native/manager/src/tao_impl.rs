@@ -96,15 +96,20 @@ pub fn run(
         true,
         None,
     );
-    let app_default = CheckMenuItem::new(
-        t("Clic → abrir T3", "Click → open T3"),
-        true,
+    let app_default =
+        CheckMenuItem::new(t("Clic → abrir T3", "Click → open T3"), true, false, None);
+    let server_mode = CheckMenuItem::new(
+        t("Servidor en segundo plano", "Background server"),
+        false,
         false,
         None,
     );
     let sep2 = PredefinedMenuItem::separator();
     let update_restart = MenuItem::new(
-        t("Reiniciar T3 para aplicar actualización", "Restart T3 to apply update"),
+        t(
+            "Reiniciar T3 para aplicar actualización",
+            "Restart T3 to apply update",
+        ),
         false,
         None,
     );
@@ -129,6 +134,7 @@ pub fn run(
         &sep1,
         &panel_default,
         &app_default,
+        &server_mode,
         &sep2,
         &update_restart,
         &update_check,
@@ -138,6 +144,7 @@ pub fn run(
     ])
     .unwrap();
 
+    let mut server_enabled = false;
     let mut tray_state = TrayState {
         default_action: "panel".into(),
         ..TrayState::default()
@@ -179,6 +186,14 @@ pub fn run(
                     panel_default.set_checked(true);
                     app_default.set_checked(false);
                     emit("default-panel");
+                } else if e.id == server_mode.id() {
+                    // The check mark follows the manager's summary, not the click.
+                    server_mode.set_checked(server_enabled);
+                    emit(if server_enabled {
+                        "server-disable"
+                    } else {
+                        "server-enable"
+                    });
                 } else if e.id == update_restart.id() {
                     emit("update-restart");
                 } else if e.id == update_check.id() {
@@ -234,6 +249,13 @@ pub fn run(
                     app_default.set_checked(is_app);
                     panel_default.set_checked(!is_app);
                     update_restart.set_enabled(tray_state.update.pending_restart);
+                    let server = &v["serverMode"];
+                    server_enabled = server["enabled"] == true;
+                    server_mode.set_checked(server_enabled);
+                    server_mode.set_enabled(
+                        server["busy"].is_null()
+                            && (server["enabled"] == true || server["available"] == true),
+                    );
                     update_rollback.set_enabled(tray_state.update.has_previous);
                     if let Some(tray) = &icon {
                         let _ = tray.set_tooltip(Some(tray_state.tooltip(spanish)));

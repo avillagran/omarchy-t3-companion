@@ -26,6 +26,9 @@ jobs:
           - os: macos
             arch: aarch64
             runner: macos-latest
+          - os: windows
+            arch: x86_64
+            runner: windows-latest
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 40
     env:
@@ -58,10 +61,22 @@ jobs:
         run: brew install ninja
       - name: Build
         working-directory: companion
+        shell: bash
         run: |
           cargo build --release --locked --manifest-path native/panel/Cargo.toml
           cargo build --release --locked --manifest-path native/manager/Cargo.toml
+      - name: Package (Windows)
+        if: matrix.os == 'windows'
+        shell: pwsh
+        run: |
+          $name = "t3-companion-${{ matrix.os }}-${{ matrix.arch }}"
+          New-Item -ItemType Directory -Force -Path "$name/bin" | Out-Null
+          Copy-Item target/release/t3-companion-manager.exe, target/release/t3-companion-panel.exe "$name/bin/"
+          Compress-Archive -Path $name -DestinationPath "$name.zip"
+          $hash = (Get-FileHash -Algorithm SHA256 "$name.zip").Hash.ToLower()
+          [IO.File]::WriteAllText("$PWD/$name.zip.sha256", "$hash  $name.zip`n")
       - name: Package
+        if: matrix.os != 'windows'
         run: |
           name=t3-companion-${{ matrix.os }}-${{ matrix.arch }}
           mkdir -p "$name/bin"
@@ -80,7 +95,9 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: t3-companion-${{ matrix.os }}-${{ matrix.arch }}
-          path: t3-companion-${{ matrix.os }}-${{ matrix.arch }}.tar.gz*
+          path: |
+            t3-companion-${{ matrix.os }}-${{ matrix.arch }}.tar.gz*
+            t3-companion-${{ matrix.os }}-${{ matrix.arch }}.zip*
   release:
     needs: build
     runs-on: ubuntu-24.04
@@ -101,6 +118,6 @@ jobs:
       - name: Publish
         run: |
           if ! gh release view "$TAG" >/dev/null 2>&1; then
-            gh release create "$TAG" --target "$GITHUB_SHA" --title "T3 Companion $TAG" --notes "Linux (x86_64, aarch64) and macOS (arm64) builds of the T3 Companion manager, native viewer and Omarchy bar plugin."
+            gh release create "$TAG" --target "$GITHUB_SHA" --title "T3 Companion $TAG" --notes "Linux (x86_64, aarch64), macOS (arm64) and Windows (x86_64) builds of the T3 Companion manager, native viewer and Omarchy bar plugin."
           fi
-          gh release upload "$TAG" t3-companion-*.tar.gz* companion/install.sh --clobber
+          gh release upload "$TAG" t3-companion-*.tar.gz* t3-companion-*.zip* companion/install.sh companion/install.ps1 --clobber

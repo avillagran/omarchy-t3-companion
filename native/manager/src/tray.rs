@@ -9,7 +9,7 @@ pub fn run(
     use serde_json::{json, Value};
     use std::sync::mpsc;
     use tray_icon::{
-        menu::{Menu, MenuEvent, MenuItem},
+        menu::{CheckMenuItem, Menu, MenuEvent, MenuItem},
         Icon, MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent,
     };
     let spanish = std::env::var_os("T3_COMPANION_LIVE").is_some();
@@ -40,9 +40,24 @@ pub fn run(
     let panel = MenuItem::new("Hilos recientes", true, None);
     let app_default = MenuItem::new("Clic → abrir T3", true, None);
     let panel_default = MenuItem::new("Clic → hilos recientes", true, None);
+    let server_mode = CheckMenuItem::new(
+        crate::server_mode::text("Servidor en segundo plano", "Background server"),
+        false,
+        false,
+        None,
+    );
     let quit = MenuItem::new("Salir del gestor", true, None);
-    menu.append_items(&[&status, &open, &panel, &app_default, &panel_default, &quit])
-        .unwrap();
+    menu.append_items(&[
+        &status,
+        &open,
+        &panel,
+        &app_default,
+        &panel_default,
+        &server_mode,
+        &quit,
+    ])
+    .unwrap();
+    let mut server_enabled = false;
     let mut tray_state = TrayState {
         default_action: "panel".into(),
         ..TrayState::default()
@@ -71,6 +86,13 @@ pub fn run(
                 } else if e.id == panel_default.id() {
                     tray_state.default_action = "panel".into();
                     emit("default-panel")
+                } else if e.id == server_mode.id() {
+                    server_mode.set_checked(server_enabled);
+                    emit(if server_enabled {
+                        "server-disable"
+                    } else {
+                        "server-enable"
+                    })
                 } else if e.id == quit.id() {
                     emit("quit");
                     break;
@@ -93,6 +115,13 @@ pub fn run(
                     let prev = tray_state.clone();
                     tray_state.apply(&v);
                     status.set_text(tray_state.status_line(spanish));
+                    let server = &v["serverMode"];
+                    server_enabled = server["enabled"] == true;
+                    server_mode.set_checked(server_enabled);
+                    server_mode.set_enabled(
+                        server["busy"].is_null()
+                            && (server["enabled"] == true || server["available"] == true),
+                    );
                     let _ = tray.set_tooltip(Some(tray_state.tooltip(spanish)));
                     if prev.connected != tray_state.connected || prev.counts != tray_state.counts {
                         let (rgba, w, h) = render_icon(&tray_state, false);
