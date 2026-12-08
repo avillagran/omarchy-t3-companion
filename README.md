@@ -17,7 +17,15 @@ t3 service install
 
 That keeps the server running in the background. `t3 serve` runs it in a terminal instead, and a running T3 desktop app counts too. Without the desktop app, **Open T3** opens the server's web UI in your browser.
 
-The desktop app's server lives as long as the app does. On macOS, close its window (red button or Cmd+W) to keep it running in the background; Cmd+Q quits the app and stops the server. The `t3` service and the desktop app cannot share the same T3 home, so pick one of them.
+The desktop app's server lives as long as the app does. On macOS, closing its window (red button or Cmd+W) keeps it running; Cmd+Q quits the app and stops the server.
+
+To quit the app completely and still keep the server and its agents running, let the `t3` service own the server and use the app only as a client:
+
+1. `t3 service install`
+2. In the app, turn off **Settings → Environments → Local environment**. The app refuses to start its own server while the service holds the same T3 home.
+3. Run `t3 pair` and add the printed link in the app as an environment.
+
+Without a local environment the app cannot pick folders with the system dialog; see [T3 Code's remote access guide](https://github.com/pingdotgg/t3code/blob/main/docs/user/remote-access.md).
 
 Then install the companion. Pick the T3 desktop builds it should keep you on; they only apply when T3 runs from its AppImage.
 
