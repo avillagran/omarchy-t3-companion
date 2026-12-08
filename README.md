@@ -22,13 +22,13 @@ Then install the companion. Pick the T3 desktop builds it should keep you on; th
 Patched nightlies from [avillagran/t3code](https://github.com/avillagran/t3code) (default):
 
 ```sh
-curl -fsSL https://github.com/avillagran/omarchy-t3-companion/releases/latest/download/install.sh | bash
+curl -fsSL https://github.com/avillagran/t3-companion/releases/latest/download/install.sh | bash
 ```
 
 Official T3 Code Nightly:
 
 ```sh
-curl -fsSL https://github.com/avillagran/omarchy-t3-companion/releases/latest/download/install.sh | T3_COMPANION_UPDATES=nightly bash
+curl -fsSL https://github.com/avillagran/t3-companion/releases/latest/download/install.sh | T3_COMPANION_UPDATES=nightly bash
 ```
 
 Run the same command again to update the companion. It downloads the latest release for your OS and CPU (Linux x86_64/aarch64, macOS arm64), checks its SHA-256, installs it under `~/.local/share/t3-companion-live`, and restarts the companion (via systemd on Linux or LaunchAgent + `~/Applications/T3 Companion.app` on macOS). To install a specific release, set `T3_COMPANION_TAG=v0.1.2`.

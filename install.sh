@@ -1,14 +1,14 @@
 #!/usr/bin/env bash
 # Installs or updates the T3 Companion from this repository's latest GitHub release.
 # Supports Linux (Omarchy bar or system tray) and macOS (menu bar).
-# Usage: curl -fsSL https://github.com/avillagran/omarchy-t3-companion/releases/latest/download/install.sh | bash
+# Usage: curl -fsSL https://github.com/avillagran/t3-companion/releases/latest/download/install.sh | bash
 # T3_COMPANION_UPDATES picks which T3 desktop builds the companion installs (Linux AppImage):
 #   fork (default)  patched nightlies from avillagran/t3code
 #   nightly         official T3 Code Nightly from pingdotgg/t3code
 #   off             leave T3 updates to T3 itself
 set -euo pipefail
 
-repo=avillagran/omarchy-t3-companion
+repo=avillagran/t3-companion
 tag=${T3_COMPANION_TAG:-}
 updates=${T3_COMPANION_UPDATES:-}
 case "$updates" in
